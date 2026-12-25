@@ -1,0 +1,336 @@
+import { createModel, parseFilms, replay, band, GRID, CALIBRATION, SEEN, NOT, DUNNO } from './model.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.includes('-') || k === 'role' ? n.setAttribute(k, v) : (n[k] = v);
+  n.append(...kids.filter(k => k !== null && k !== undefined && k !== ''));
+  return n;
+};
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('filmtar.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('filmtar.' + k, JSON.stringify(v)); return true; } catch { return false; } },
+};
+
+const GENRE = { Action: 'akció', Adventure: 'kaland', Animation: 'animáció', Biography: 'életrajzi', Comedy: 'vígjáték', Crime: 'krimi', Documentary: 'dokumentumfilm', Drama: 'dráma', Family: 'családi', Fantasy: 'fantasy', 'Film-Noir': 'film noir', History: 'történelmi', Horror: 'horror', Music: 'zenés', Musical: 'musical', Mystery: 'rejtély', News: 'hírek', 'Reality-TV': 'valóságshow', Romance: 'romantikus', 'Sci-Fi': 'sci-fi', Sport: 'sport', 'Talk-Show': 'talkshow', Thriller: 'thriller', War: 'háborús', Western: 'western' };
+// Plakátszín és forma a legjellemzőbb műfaj szerint, fontossági sorrendben.
+const LOOK = [
+  ['Horror', '#1d1a1f', '#fff', '<path d="M0 60 20 20l14 26L50 6l16 40 14-26 20 40z"/>'],
+  ['Western', '#d9772b', '#1f0f04', '<circle cx="70" cy="22" r="14"/><path d="M0 60V44h30l6-16h16l6 16h42v16z"/>'],
+  ['Animation', '#f7c325', '#241a00', '<circle cx="22" cy="40" r="18"/><circle cx="56" cy="26" r="13"/><circle cx="84" cy="44" r="15"/>'],
+  ['Sci-Fi', '#1746d1', '#fff', '<circle cx="66" cy="34" r="20"/><path d="M28 48c20 6 62-14 76-30l3 5C92 42 48 60 26 54z"/>'],
+  ['War', '#5b6236', '#fff', '<path d="M0 60 40 22l14 14 18-24 28 48z"/>'],
+  ['Romance', '#f08aa6', '#33020f', '<path d="M50 60 24 34a14 14 0 0 1 26-16 14 14 0 0 1 26 16z"/>'],
+  ['Fantasy', '#6b2f8f', '#fff', '<path d="M50 2l9 20 22 2-17 15 5 21-19-11-19 11 5-21-17-15 22-2z"/>'],
+  ['Crime', '#b81d2c', '#fff', '<path d="M0 60 100 8v14L22 60zM46 60l54-26v12L72 60z"/>'],
+  ['Comedy', '#ff8f3f', '#2b1000', '<path d="M10 22h80a40 36 0 0 1-80 0z"/>'],
+  ['Documentary', '#d8d2c8', '#1e1a14', '<path d="M10 14h54v34H10zM68 26l22-12v34L68 36z"/>'],
+  ['Thriller', '#0d6b73', '#fff', '<path d="M50 60a30 30 0 1 1 1 0zm0-10a20 20 0 1 0-1 0zm0-10a10 10 0 1 1 1 0z"/>'],
+  ['Adventure', '#0f8a76', '#fff', '<path d="M0 60 30 14l16 24 14-18 40 40z"/>'],
+  ['Action', '#e8432b', '#240501', '<path d="M56 0 26 34h20l-8 26 36-38H54z"/>'],
+  ['', '#33507a', '#fff', '<path d="M8 60V16h30v44zM44 60V4h22v56zM72 60V26h22v34z"/>'],
+];
+const MODES = [['auto', 'Tippek'], ['series', 'Folytatások'], ['people', 'Életművek'], ['year', 'Évek'], ['hun', 'Magyar filmek'], ['kids', 'Mesék']];
+const TABS = [['explore', 'Felfedezés'], ['search', 'Keresés'], ['list', 'Listám'], ['stats', 'Állás']];
+const FILTERS = [['seen', 'Láttam'], ['unrated', 'Értékelésre vár'], ['dunno', 'Nem tudom'], ['liked', 'Tetszett']];
+const FACE = { 1: ['Nem tetszett', 'M8 16.5c1-1.6 2.4-2.3 4-2.3s3 .7 4 2.3'], 2: ['Elment', 'M8.3 15.3h7.4'], 3: ['Tetszett', 'M7.8 14c1 1.8 2.4 2.7 4.2 2.7s3.2-.9 4.2-2.7'] };
+
+let films, names, genres, model, S, events = store.get('events', []), db = null, downloads = null;
+let grid = null, marks = {}, mode = store.get('mode', 'auto'), year = store.get('year', 2008), tab = 'explore', filter = 'seen', shown = 60;
+let saveState = 'local', fitted = false, last = 0;
+
+const title = f => f.hu || f.en;
+const look = f => LOOK.find(l => !l[0] || f.genres.some(g => genres[g] === l[0]));
+const other = f => [...new Set([f.hu ? f.en : '', f.orig])].filter(Boolean);
+const fmt = n => Math.round(n).toLocaleString('hu-HU');
+
+/* ---- mentés: csak bővülő napló, helyben és az artifact adatbázisában ---- */
+function log(e) {
+  last = Math.max(Date.now(), last + 1);
+  e.t = last; e.id = last.toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  events.push(e);
+  store.set('events', events);
+  store.set('pending', [...store.get('pending', []), e.id]);
+  S = replay(events); fitted = false;
+  push();
+}
+let pushing = false;
+async function push() {
+  if (!db || pushing) return;
+  pushing = true;
+  try {
+    for (let ids; (ids = store.get('pending', [])).length;) {
+      const e = events.find(x => x.id === ids[0]);
+      if (e) await db.doc('events/' + e.id).set(pack(e));
+      store.set('pending', store.get('pending', []).filter(x => x !== ids[0]));
+    }
+    saveState = 'synced';
+  } catch { saveState = 'waiting'; }
+  pushing = false; header();
+}
+const FIELDS = ['t', 'k', 'm', 'a', 'r', 'h', 'f'];
+// Az adatbázis dokumentumaiban a párok objektumok, hogy ne legyen tömb a tömbben.
+const pack = e => Object.fromEntries(FIELDS.filter(k => e[k] !== undefined).map(k => [k, k === 'a' || k === 'r' ? e[k].map(([i, v]) => ({ i, v })) : e[k]]));
+const unpack = (id, d) => ({ ...d, id, ...(d.a ? { a: d.a.map(x => [x.i, x.v]) } : {}), ...(d.r ? { r: d.r.map(x => [x.i, x.v]) } : {}) });
+async function pull() {
+  if (!db) return;
+  try {
+    const have = new Set(events.map(e => e.id)), all = new Set(), fresh = [];
+    for (let from = 0; ;) {
+      const snap = await db.collection('events').where('t', '>', from).orderBy('t').limit(1000).get();
+      for (const d of snap.docs) { all.add(d.id); const e = unpack(d.id, d.data()); from = Math.max(from, e.t); if (!have.has(d.id)) fresh.push(e); }
+      if (snap.size < 1000) break;
+    }
+    if (fresh.length) {
+      events.push(...fresh); store.set('events', events);
+      S = replay(events); fitted = false; last = Math.max(last, ...events.map(e => e.t));
+      if (!Object.keys(marks).length) grid = null;
+      render();
+    }
+    const pend = new Set(store.get('pending', []));
+    events.forEach(e => { if (!all.has(e.id)) pend.add(e.id); });
+    store.set('pending', [...pend]);
+    saveState = 'synced';
+  } catch { saveState = 'waiting'; }
+  header(); push();
+}
+
+/* ---- rács ---- */
+function refit() { if (!fitted) { model.fit(S.answers, S.held, S.typed); fitted = true; } }
+function newGrid() {
+  refit();
+  const g = model.next({ ...S, mode, year });
+  if (g.found.length) log({ k: 'found', f: g.found });
+  grid = g; marks = {}; keepGrid();
+}
+const keepGrid = () => store.set('grid', grid && { ids: grid.films.map(f => f.id), title: grid.title, phase: grid.phase, marks });
+function restoreGrid() {
+  const g = store.get('grid', null);
+  if (!g || !g.ids?.length || g.ids.some(i => !model.byId.has(i) || S.answers.has(i))) return;
+  grid = { films: g.ids.map(i => model.byId.get(i)), title: g.title, phase: g.phase }; marks = g.marks || {};
+}
+function rater(get, set) {
+  const box = el('div', { className: 'rate', role: 'group', 'aria-label': 'Értékelés' });
+  for (const v of [1, 2, 3]) {
+    const b = el('button', { type: 'button', 'aria-label': FACE[v][0], title: FACE[v][0], 'aria-pressed': get() === v });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9 9.5v.1M15 9.5v.1M${FACE[v][1].slice(1)}"/></svg>`;
+    b.onclick = () => { set(get() === v ? 0 : v); [...box.children].forEach((c, i) => c.setAttribute('aria-pressed', get() === i + 1)); };
+    box.append(b);
+  }
+  return box;
+}
+function tile(f) {
+  const l = look(f), t = el('div', { className: 'tile' });
+  t.style.setProperty('--c', l[1]); t.style.setProperty('--t', l[2]);
+  const p = el('button', { className: 'poster', type: 'button' });
+  p.innerHTML = `<svg viewBox="0 0 100 60" preserveAspectRatio="xMidYMax slice" fill="currentColor" aria-hidden="true">${l[3]}</svg>`;
+  p.append(el('b', {}, title(f)), ...(other(f).length ? [el('i', {}, other(f).join(' · '))] : []), el('u', {}, String(f.year)), el('span', { className: 'flag' }));
+  const info = el('button', { className: 'info', type: 'button', 'aria-label': title(f) + ' adatai' }, el('span', {}, 'i'));
+  info.onclick = () => card(f, true);
+  const rate = rater(() => marks[f.id]?.r || 0, r => { marks[f.id].r = r; keepGrid(); });
+  const paint = () => {
+    const m = marks[f.id]?.a ?? 0;
+    t.dataset.s = m; rate.hidden = m !== SEEN;
+    p.querySelector('.flag').textContent = m === SEEN ? 'Láttam' : m === DUNNO ? 'Nem tudom' : '';
+    p.setAttribute('aria-label', `${title(f)}, ${f.year}: ${m === SEEN ? 'láttam' : m === DUNNO ? 'nem tudom' : 'nincs jelölve'}`);
+  };
+  p.onclick = () => {
+    const m = marks[f.id]?.a ?? 0;
+    if (m === 0) marks[f.id] = { a: SEEN, r: 0 }; else if (m === SEEN) marks[f.id] = { a: DUNNO }; else delete marks[f.id];
+    keepGrid(); paint(); doneLabel();
+  };
+  t.append(p, info, rate); paint();
+  return t;
+}
+function doneLabel() {
+  const n = Object.keys(marks).length;
+  $('done').textContent = !grid?.films.length ? 'Nincs több film' : n ? 'Kész, a többit nem láttam' : 'Egyiket sem láttam';
+  $('done').disabled = !grid?.films.length;
+  $('undo').disabled = !lastGrid();
+}
+const lastGrid = () => { const gone = new Set(events.filter(e => e.k === 'undo').map(e => e.m)); return [...events].reverse().find(e => e.k === 'grid' && !gone.has(e.id)); };
+$('done').onclick = () => {
+  const a = grid.films.filter(f => !S.answers.has(f.id)).map(f => [f.id, marks[f.id]?.a ?? NOT]);
+  const r = grid.films.filter(f => marks[f.id]?.r).map(f => [f.id, marks[f.id].r]);
+  log({ k: 'grid', m: mode, a, ...(r.length ? { r } : {}) });
+  newGrid(); render(); scrollTo(0, 0);
+};
+$('undo').onclick = () => {
+  const e = lastGrid(); if (!e) return;
+  const old = Object.fromEntries(e.a.filter(x => x[1] !== NOT).map(([i, v]) => [i, { a: v, r: (e.r || []).find(x => x[0] === i)?.[1] || 0 }]));
+  log({ k: 'undo', m: e.id, a: e.a.map(([i]) => [i, -1]) });
+  grid = { films: e.a.map(([i]) => model.byId.get(i)).filter(Boolean), title: null, phase: 'undo' }; marks = old; keepGrid();
+  render(); scrollTo(0, 0);
+};
+
+function notice() {
+  const n = $('notice'); n.replaceChildren(); n.hidden = true;
+  const say = (text, label, act) => { n.hidden = false; n.append(el('p', {}, text), el('button', { className: 'line', type: 'button', onclick: act }, label)); };
+  if (!S.answers.size) return say('Kezdésnek írj fel fejből kb. 50 filmet. Ezekből már az elején jobban tippel.', 'Filmek felírása', () => go('search'));
+  if (mode !== 'auto') return;
+  const recent = S.hits.filter(h => h[0] === 'auto').slice(-5);
+  if (S.asked >= CALIBRATION && recent.length === 5 && recent.every(h => h[1] <= 1)) say('Fogynak a találatok. Innen célzottan érdemes keresni.', 'Folytatások', () => setMode('series'));
+}
+function setMode(m) { mode = m; store.set('mode', m); grid = null; render(); }
+function explore() {
+  $('modes').replaceChildren(...MODES.map(([m, t]) => el('button', { type: 'button', 'aria-pressed': m === mode, onclick: () => setMode(m) }, t)));
+  $('yearbox').hidden = mode !== 'year'; $('year').value = year;
+  if (!grid) newGrid();
+  notice();
+  const calib = grid.phase === 'calibration';
+  $('gridtitle').textContent = grid.title !== null && grid.title !== undefined ? names[grid.title] + ' filmjei' : calib ? `Ismerkedés, ${Math.floor(S.asked / GRID) + 1}. rács a 8-ból` : 'Melyiket láttad?';
+  const none = { series: 'Még nincs olyan filmed, amelynek volna nem kérdezett folytatása.', people: 'Ehhez legalább három látott film kell ugyanattól az alkotótól.' };
+  $('grid').replaceChildren(...(grid.films.length ? grid.films.map(tile) : [el('p', { className: 'empty', style: 'grid-column:1/-1' }, none[mode] || 'Itt már minden filmet megkérdeztem.')]));
+  doneLabel();
+}
+
+/* ---- egy film ---- */
+function setAnswer(f, a, extra = {}) { log({ k: 'set', a: [[f.id, a]], ...extra }); if (grid?.films.includes(f)) { grid.films = grid.films.filter(x => x !== f); delete marks[f.id]; keepGrid(); if (!grid.films.length) grid = null; } }
+function card(f, inGrid) {
+  const c = $('card'), l = look(f);
+  c.style.setProperty('--c', l[1]); c.style.setProperty('--t', l[2]);
+  const dl = el('dl'), add = (k, v) => v && dl.append(el('dt', {}, k), el('dd', {}, v));
+  if (f.hu) add('Angol cím', f.en || (f.hun ? '' : f.hu));
+  add('Eredeti cím', f.orig || (f.hun ? '' : f.en || f.hu));
+  add('Rendező', f.dir.map(i => names[i]).join(', ')); add('Szereplők', f.cast.map(i => names[i]).join(', '));
+  add('Műfaj', f.genres.map(g => GENRE[genres[g]] || genres[g]).join(', ')); add('IMDb', `${f.rating.toLocaleString('hu-HU')} (${fmt(f.votes)} szavazat)`);
+  const live = inGrid && !S.answers.has(f.id), now = () => live ? marks[f.id]?.a : S.answers.get(f.id);
+  const rateBox = el('div');
+  const choice = el('div', { className: 'choice', role: 'group', 'aria-label': 'Láttad?' });
+  const paint = () => {
+    choice.replaceChildren(...[[SEEN, 'Láttam'], [NOT, 'Nem láttam'], [DUNNO, 'Nem tudom']].map(([v, t]) => el('button', { type: 'button', 'aria-pressed': now() === v, onclick: () => {
+      if (live) { if (v === NOT) delete marks[f.id]; else marks[f.id] = { a: v, r: 0 }; keepGrid(); }
+      else setAnswer(f, now() === v ? -1 : v);
+      paint();
+    } }, t)));
+    rateBox.replaceChildren(...(now() === SEEN ? [rater(() => (live ? marks[f.id].r : S.ratings.get(f.id)) || 0, r => { if (live) { marks[f.id].r = r; keepGrid(); } else log({ k: 'rate', r: [[f.id, r]] }); })] : []));
+  };
+  paint();
+  const q = encodeURIComponent(`${f.en || f.hu} ${f.year} trailer`);
+  c.replaceChildren(
+    el('div', { className: 'top' }, el('h2', { id: 'cardtitle' }, title(f)), el('p', {}, [f.year, f.min && f.min + ' perc'].filter(Boolean).join(', '))),
+    el('div', { className: 'body' }, dl, choice, rateBox,
+      el('div', { className: 'links' }, el('a', { href: 'https://www.youtube.com/results?search_query=' + q, target: '_blank', rel: 'noopener' }, 'Előzetes a YouTube-on'),
+        el('a', { href: `https://www.imdb.com/title/tt${String(f.id).padStart(7, '0')}/`, target: '_blank', rel: 'noopener' }, 'Képek és leírás az IMDb-n')),
+      el('button', { className: 'line close', type: 'button', onclick: () => c.close() }, 'Bezárás')));
+  c.showModal();
+}
+$('card').addEventListener('close', () => render());
+$('card').addEventListener('click', e => { if (e.target === $('card')) $('card').close(); });
+
+/* ---- keresés ---- */
+const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function hits(q) {
+  const out = [];
+  for (const f of films) {
+    f.key ??= [f.hu, f.en, f.orig].filter(Boolean).map(plain);
+    let s = 0;
+    for (const k of f.key) s = Math.max(s, k === q ? 3 : k.startsWith(q) ? 2 : (' ' + k).includes(' ' + q) ? 1 : 0);
+    if (s) out.push([s, f]);
+  }
+  return out.sort((a, b) => b[0] - a[0] || b[1].votes - a[1].votes).slice(0, 30).map(x => x[1]);
+}
+function row(f, right) {
+  const t = el('button', { className: 't', type: 'button', onclick: () => card(f) }, el('b', {}, title(f)), el('small', {}, [f.year, ...other(f)].join(' · ')));
+  return el('div', { className: 'row' }, t, right);
+}
+function search() {
+  const typed = S.typed.size, q = plain($('q').value);
+  $('searchhint').textContent = typed < 50 && S.asked < CALIBRATION ? `Írj fel fejből kb. 50 filmet, amit láttál. Eddig: ${typed}. Minden másodikat elteszem, hogy később mérni tudjam, magamtól rátalálok-e.` : 'Ha eszedbe jut egy film, itt felveheted.';
+  const list = q.length > 1 ? hits(q) : [];
+  $('results').replaceChildren(...list.map(f => {
+    const on = S.answers.get(f.id) === SEEN, b = el('button', { className: 'line add', type: 'button', 'aria-pressed': on }, 'Láttam');
+    b.onclick = () => {
+      if (S.answers.get(f.id) === SEEN) setAnswer(f, -1);
+      else {
+        const early = S.typed.size < 50 && S.asked < CALIBRATION && !S.answers.has(f.id);
+        setAnswer(f, SEEN, { k: early || !S.answers.has(f.id) ? 'type' : 'set', ...(early && S.typed.size % 2 ? { h: [f.id] } : {}) });
+      }
+      b.setAttribute('aria-pressed', S.answers.get(f.id) === SEEN); header(); $('q').select();
+      $('searchhint').textContent = $('searchhint').textContent.replace(/Eddig: \d+/, 'Eddig: ' + S.typed.size);
+    };
+    return row(f, b);
+  }), ...(q.length > 1 && !list.length ? [el('p', { className: 'empty' }, 'Nincs ilyen film a katalógusban. Próbáld az angol vagy az eredeti címmel.')] : []));
+}
+$('q').oninput = search;
+
+/* ---- lista ---- */
+const pickList = () => [...S.answers].filter(([id, a]) => model.byId.has(id) && (filter === 'dunno' ? a === DUNNO : a === SEEN && (filter !== 'unrated' || !S.ratings.has(id)) && (filter !== 'liked' || S.ratings.get(id) === 3))).map(([id]) => model.byId.get(id)).sort((a, b) => title(a).localeCompare(title(b), 'hu'));
+function list() {
+  $('filters').replaceChildren(...FILTERS.map(([k, t]) => el('button', { type: 'button', 'aria-pressed': k === filter, onclick: () => { filter = k; shown = 60; list(); } }, t)));
+  const all = pickList();
+  $('mine').replaceChildren(...all.slice(0, shown).map(f => row(f, S.answers.get(f.id) === SEEN ? rater(() => S.ratings.get(f.id) || 0, r => log({ k: 'rate', r: [[f.id, r]] })) : null)),
+    ...(all.length > shown ? [el('button', { className: 'line close', type: 'button', style: 'margin-top:14px', onclick: () => { shown += 100; list(); } }, `Még ${fmt(all.length - shown)} film`)] : []),
+    ...(all.length ? [] : [el('p', { className: 'empty' }, 'Itt még nincs film.')]));
+  $('export').hidden = !downloads || !S.answers.size;
+}
+$('export').onclick = async () => {
+  const cell = v => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`, word = { 1: 'láttam', 0: 'nem láttam', 2: 'nem tudom' };
+  const lines = [['imdb', 'magyar_cim', 'angol_cim', 'eredeti_cim', 'ev', 'valasz', 'ertekeles'], ...[...S.answers].filter(([id]) => model.byId.has(id)).map(([id, a]) => { const f = model.byId.get(id); return ['tt' + String(id).padStart(7, '0'), f.hu, f.en || f.hu, f.orig || f.en || f.hu, f.year, word[a], FACE[S.ratings.get(id)]?.[0] || '']; })];
+  try { await downloads.save({ filename: 'filmtar.csv', data: '\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n') }); } catch { /* a letöltést el lehet utasítani */ }
+};
+
+/* ---- állás ---- */
+function stats() {
+  refit();
+  const seen = [...S.answers].filter(x => x[1] === SEEN && model.byId.has(x[0])).map(x => model.byId.get(x[0])), box = $('figures');
+  const fig = (n, t) => el('div', {}, el('span', { className: 'big' }, n), t);
+  const figs = el('div', { className: 'figs' }, fig(fmt(seen.length), 'látott film'), fig(fmt(S.answers.size), 'megválaszolt film'));
+  const notes = [];
+  if (S.asked >= CALIBRATION) {
+    const left = model.remaining(S.answers);
+    figs.append(fig('kb. ' + fmt(left), 'látott film lehet még hátra a katalógusban'));
+    notes.push('A hátralévő filmek száma a modell becslése, a valóság jócskán eltérhet tőle.');
+  } else notes.push(`A becsléshez előbb az ismerkedő rácsok kellenek: ${Math.floor(S.asked / GRID)} kész a 8-ból.`);
+  if (S.held.size >= 10) {
+    const k = [...S.held].filter(i => S.found.has(i)).length, [a, b] = band(k, S.held.size);
+    notes.push(`Ellenőrző lista: az eltett ${S.held.size} filmből ${k} filmhez jutottam el magamtól. Ez alapján a lefedettség ${Math.round(a * 100)}–${Math.round(b * 100)}% között lehet.`);
+  }
+  const bars = (head, pairs) => { const top = Math.max(1, ...pairs.map(p => p[1])); return pairs.length ? el('section', {}, el('h3', {}, head), ...pairs.map(([t, n]) => el('div', { className: 'bar' }, el('span', {}, t), el('i', { style: `width:${n / top * 100}%` }), el('span', {}, fmt(n))))) : null; };
+  const tally = (get, min = 1) => { const m = new Map(); seen.forEach(f => get(f).forEach(k => m.set(k, (m.get(k) || 0) + 1))); return [...m].filter(x => x[1] >= min).sort((a, b) => b[1] - a[1]); };
+  box.replaceChildren(figs, ...notes.map(t => el('p', {}, t)), ...[
+    bars('Évtizedek', tally(f => [Math.floor(f.year / 10) * 10]).sort((a, b) => a[0] - b[0]).map(([d, n]) => [d + '-es évek', n])),
+    bars('Műfajok', tally(f => f.genres).slice(0, 10).map(([g, n]) => [GENRE[genres[g]] || genres[g], n])),
+    bars('Rendezők, legalább 3 látott filmmel', tally(f => f.dir, 3).slice(0, 10).map(([i, n]) => [names[i], n])),
+    bars('Színészek, legalább 3 látott filmmel', tally(f => f.cast, 3).slice(0, 10).map(([i, n]) => [names[i], n]))].filter(Boolean),
+  el('p', { className: 'hint' }, 'Information courtesy of IMDb (https://www.imdb.com). Used with permission.'));
+}
+
+/* ---- váz ---- */
+function header() {
+  if (!S) return;
+  const n = [...S.answers.values()].filter(a => a === SEEN).length;
+  $('count').textContent = `${fmt(n)} látott film` + (saveState === 'synced' ? '' : saveState === 'waiting' ? ', mentés folyamatban' : ', csak ezen az eszközön');
+}
+function go(t) { tab = t; store.set('tab', t); render(); scrollTo(0, 0); if (t === 'search') $('q').focus(); }
+function render() {
+  for (const [t] of TABS) $(t).hidden = t !== tab;
+  $('action').hidden = tab !== 'explore';
+  $('tabs').replaceChildren(...TABS.map(([t, n]) => el('button', { type: 'button', ...(t === tab ? { 'aria-current': 'page' } : {}), onclick: () => go(t) }, n)));
+  header(); ({ explore, search, list, stats })[tab]();
+}
+$('year').append(...Array.from({ length: 97 }, (_, i) => el('option', { value: 2026 - i }, String(2026 - i))));
+$('year').onchange = e => { year = +e.target.value; store.set('year', year); grid = null; render(); };
+
+async function load(name, note) {
+  const r = await fetch('data/' + name);
+  if (!r.ok) throw new Error(name + ' ' + r.status);
+  if (!note || !r.body) return r.json();
+  const parts = [], rd = r.body.getReader(); let n = 0;
+  for (let c; !(c = await rd.read()).done;) { parts.push(c.value); n += c.value.length; note(n); }
+  return JSON.parse(await new Blob(parts).text());
+}
+try {
+  const [rows, nm, g] = await Promise.all([load('films.json', n => { $('count').textContent = `Katalógus: ${(n / 1e6).toFixed(1).replace('.', ',')} MB`; }), load('names.json'), load('genres.json')]);
+  films = parseFilms(rows); names = nm; genres = g;
+  model = createModel(films, genres.length); model.setKids(['Animation', 'Family'].map(x => genres.indexOf(x)));
+  S = replay(events); last = Math.max(0, ...events.map(e => e.t)); tab = TABS.some(t => t[0] === store.get('tab')) ? store.get('tab') : 'explore';
+  restoreGrid(); render();
+  const claude = window.claude;
+  claude?.use('downloads').then(d => { downloads = d; if (tab === 'list') list(); }).catch(() => {});
+  claude?.use('db').then(d => { db = d; pull(); }).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
+} catch (e) {
+  console.error(e);
+  $('count').textContent = 'A katalógus nem töltődött be. Frissítsd az oldalt.';
+}

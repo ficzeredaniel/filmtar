@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<title>Filmtár</title>
+<meta name="claude:search" content="Hungarian-language personal film tracker used like a phone app. It shows grids of twelve typographic film posters; the person taps the ones they have seen, and a model picks the next grid. It also has a film search, a rated list and simple statistics. Similar to a Letterboxd-style watched list or film diary.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Filmtár</h1>
+  <p id="count" role="status">Katalógus betöltése…</p>
+</header>
+
+<main id="explore">
+  <nav class="chips" id="modes" aria-label="Bejárás módja"></nav>
+  <div id="notice" hidden></div>
+  <div class="head"><h2 id="gridtitle">Melyiket láttad?</h2><label id="yearbox" hidden>Év <select id="year"></select></label></div>
+  <p class="hint" id="hint">Egy koppintás: láttam. Kettő: nem tudom. Amit üresen hagysz, azt nem láttad.</p>
+  <div id="grid"></div>
+</main>
+
+<main id="search" hidden>
+  <h2>Film keresése</h2>
+  <p class="hint" id="searchhint"></p>
+  <input id="q" type="search" placeholder="Magyar, angol vagy eredeti cím" autocomplete="off" aria-label="Film címe">
+  <div id="results" class="rows"></div>
+</main>
+
+<main id="list" hidden>
+  <div class="head"><h2>Listám</h2><button id="export" class="line" hidden>Letöltés CSV-ben</button></div>
+  <nav class="chips" id="filters" aria-label="Lista szűrése"></nav>
+  <div id="mine" class="rows"></div>
+</main>
+
+<main id="stats" hidden><h2>Hol tartok?</h2><div id="figures"></div></main>
+
+<div id="action"><button id="undo" class="line" disabled>Vissza</button><button id="done" class="main">Kész, a többit nem láttam</button></div>
+<nav id="tabs" aria-label="Fő menü"></nav>
+<dialog id="card" aria-labelledby="cardtitle"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
