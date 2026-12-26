@@ -35,16 +35,22 @@ const TABS = [['explore', 'Felfedezés'], ['search', 'Keresés'], ['list', 'List
 const FILTERS = [['seen', 'Láttam'], ['unrated', 'Értékelésre vár'], ['dunno', 'Nem tudom'], ['liked', 'Tetszett']];
 const FACE = { 1: ['Nem tetszett', 'M8 16.5c1-1.6 2.4-2.3 4-2.3s3 .7 4 2.3'], 2: ['Elment', 'M8.3 15.3h7.4'], 3: ['Tetszett', 'M7.8 14c1 1.8 2.4 2.7 4.2 2.7s3.2-.9 4.2-2.7'] };
 
-let films, names, genres, model, S, events = store.get('events', []), db = null, downloads = null;
+let films, names, genres, model, S, events = store.get('events', []);
 let grid = null, marks = {}, mode = store.get('mode', 'auto'), year = store.get('year', 2008), tab = 'explore', filter = 'seen', shown = 60;
-let saveState = 'local', fitted = false, last = 0;
+let saveState = 'waiting', fitted = false, last = 0;
 
 const title = f => f.hu || f.en;
 const look = f => LOOK.find(l => !l[0] || f.genres.some(g => genres[g] === l[0]));
 const other = f => [...new Set([f.hu ? f.en : '', f.orig])].filter(Boolean);
 const fmt = n => Math.round(n).toLocaleString('hu-HU');
 
-/* ---- mentés: csak bővülő napló, helyben és az artifact adatbázisában ---- */
+/* ---- mentés: csak bővülő napló, helyben és a szerveren ---- */
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  if (!r.ok) throw Object.assign(new Error('api ' + r.status), { status: r.status });
+  return r.json();
+}
+const failed = e => { saveState = e.status === 401 ? 'login' : 'waiting'; };
 function log(e) {
   last = Math.max(Date.now(), last + 1);
   e.t = last; e.id = last.toString(36) + '-' + Math.random().toString(36).slice(2, 7);
@@ -54,45 +60,69 @@ function log(e) {
   S = replay(events); fitted = false;
   push();
 }
-let pushing = false;
+let pushing = false, seq = 0;
 async function push() {
-  if (!db || pushing) return;
+  if (pushing) return;
   pushing = true;
   try {
-    for (let ids; (ids = store.get('pending', [])).length;) {
-      const e = events.find(x => x.id === ids[0]);
-      if (e) await db.doc('events/' + e.id).set(pack(e));
-      store.set('pending', store.get('pending', []).filter(x => x !== ids[0]));
+    for (let ids; (ids = store.get('pending', []).slice(0, 50)).length;) {
+      const sent = new Set(ids), batch = events.filter(e => sent.has(e.id));
+      if (batch.length) await api('events', { events: batch });
+      store.set('pending', store.get('pending', []).filter(x => !sent.has(x)));
     }
     saveState = 'synced';
-  } catch { saveState = 'waiting'; }
+  } catch (e) { failed(e); }
   pushing = false; header();
 }
-const FIELDS = ['t', 'k', 'm', 'a', 'r', 'h', 'f'];
-// Az adatbázis dokumentumaiban a párok objektumok, hogy ne legyen tömb a tömbben.
-const pack = e => Object.fromEntries(FIELDS.filter(k => e[k] !== undefined).map(k => [k, k === 'a' || k === 'r' ? e[k].map(([i, v]) => ({ i, v })) : e[k]]));
-const unpack = (id, d) => ({ ...d, id, ...(d.a ? { a: d.a.map(x => [x.i, x.v]) } : {}), ...(d.r ? { r: d.r.map(x => [x.i, x.v]) } : {}) });
 async function pull() {
-  if (!db) return;
   try {
-    const have = new Set(events.map(e => e.id)), all = new Set(), fresh = [];
-    for (let from = 0; ;) {
-      const snap = await db.collection('events').where('t', '>', from).orderBy('t').limit(1000).get();
-      for (const d of snap.docs) { all.add(d.id); const e = unpack(d.id, d.data()); from = Math.max(from, e.t); if (!have.has(d.id)) fresh.push(e); }
-      if (snap.size < 1000) break;
-    }
+    const first = !seq, got = await api('events?after=' + seq), have = new Set(events.map(e => e.id));
+    const fresh = got.events.filter(e => !have.has(e.id));
+    seq = got.seq;
     if (fresh.length) {
       events.push(...fresh); store.set('events', events);
       S = replay(events); fitted = false; last = Math.max(last, ...events.map(e => e.t));
       if (!Object.keys(marks).length) grid = null;
       render();
     }
-    const pend = new Set(store.get('pending', []));
-    events.forEach(e => { if (!all.has(e.id)) pend.add(e.id); });
-    store.set('pending', [...pend]);
-    saveState = 'synced';
-  } catch { saveState = 'waiting'; }
-  header(); push();
+    if (first) { // a teljes naplóból látszik, ha valami csak ezen az eszközön van meg
+      const all = new Set(got.events.map(e => e.id)), pend = new Set(store.get('pending', []));
+      events.forEach(e => { if (!all.has(e.id)) pend.add(e.id); });
+      store.set('pending', [...pend]);
+    }
+  } catch (e) { failed(e); header(); return; }
+  await push();
+}
+
+/* ---- plakátok: a TMDB-ről, csak megjelenítésre ---- */
+const paths = new Map(), waiting = new Map();
+let posterError = '', posterTimer = 0;
+function wantPoster(f, size, show) {
+  const use = p => {
+    if (!p) return;
+    const img = el('img', { alt: '', decoding: 'async', onload: () => show(img) });
+    img.src = `https://image.tmdb.org/t/p/${size}${p}`;
+  };
+  if (paths.has(f.id)) return use(paths.get(f.id));
+  waiting.set(f.id, [...(waiting.get(f.id) || []), use]);
+  posterTimer ||= setTimeout(askPosters);
+}
+async function askPosters() {
+  posterTimer = 0;
+  const all = [...waiting]; waiting.clear();
+  for (let i = 0; i < all.length; i += 20) {
+    const part = all.slice(i, i + 20);
+    try {
+      const r = await api('posters?ids=' + part.map(x => x[0]).join(','));
+      posterError = r.error || '';
+      for (const [id, uses] of part) if (id in r.posters) { paths.set(id, r.posters[id]); uses.forEach(u => u(r.posters[id])); }
+    } catch (e) { if (e.status === 401) { failed(e); header(); } return; }
+  }
+}
+function thumb(f) {
+  const box = el('span', { className: 'thumb' }); box.style.background = look(f)[1];
+  wantPoster(f, 'w92', img => box.replaceChildren(img));
+  return box;
 }
 
 /* ---- rács ---- */
@@ -125,6 +155,8 @@ function tile(f) {
   const p = el('button', { className: 'poster', type: 'button' });
   p.innerHTML = `<svg viewBox="0 0 100 60" preserveAspectRatio="xMidYMax slice" fill="currentColor" aria-hidden="true">${l[3]}</svg>`;
   p.append(el('b', {}, title(f)), ...(other(f).length ? [el('i', {}, other(f).join(' · '))] : []), el('u', {}, String(f.year)), el('span', { className: 'flag' }));
+  const face = el('div', { className: 'face' }), name = el('span', { className: 'name', 'aria-hidden': 'true' }, title(f));
+  wantPoster(f, 'w342', img => { p.prepend(img); t.classList.add('has'); });
   const info = el('button', { className: 'info', type: 'button', 'aria-label': title(f) + ' adatai' }, el('span', {}, 'i'));
   info.onclick = () => card(f, true);
   const rate = rater(() => marks[f.id]?.r || 0, r => { marks[f.id].r = r; keepGrid(); });
@@ -139,7 +171,7 @@ function tile(f) {
     if (m === 0) marks[f.id] = { a: SEEN, r: 0 }; else if (m === SEEN) marks[f.id] = { a: DUNNO }; else delete marks[f.id];
     keepGrid(); paint(); doneLabel();
   };
-  t.append(p, info, rate); paint();
+  face.append(p, info); t.append(face, name, rate); paint();
   return t;
 }
 function doneLabel() {
@@ -206,9 +238,11 @@ function card(f, inGrid) {
     rateBox.replaceChildren(...(now() === SEEN ? [rater(() => (live ? marks[f.id].r : S.ratings.get(f.id)) || 0, r => { if (live) { marks[f.id].r = r; keepGrid(); } else log({ k: 'rate', r: [[f.id, r]] }); })] : []));
   };
   paint();
+  const art = el('span', { className: 'art' });
+  wantPoster(f, 'w342', img => art.append(img));
   const q = encodeURIComponent(`${f.en || f.hu} ${f.year} trailer`);
   c.replaceChildren(
-    el('div', { className: 'top' }, el('h2', { id: 'cardtitle' }, title(f)), el('p', {}, [f.year, f.min && f.min + ' perc'].filter(Boolean).join(', '))),
+    el('div', { className: 'top' }, el('div', {}, el('h2', { id: 'cardtitle' }, title(f)), el('p', {}, [f.year, f.min && f.min + ' perc'].filter(Boolean).join(', '))), art),
     el('div', { className: 'body' }, dl, choice, rateBox,
       el('div', { className: 'links' }, el('a', { href: 'https://www.youtube.com/results?search_query=' + q, target: '_blank', rel: 'noopener' }, 'Előzetes a YouTube-on'),
         el('a', { href: `https://www.imdb.com/title/tt${String(f.id).padStart(7, '0')}/`, target: '_blank', rel: 'noopener' }, 'Képek és leírás az IMDb-n')),
@@ -232,7 +266,7 @@ function hits(q) {
 }
 function row(f, right) {
   const t = el('button', { className: 't', type: 'button', onclick: () => card(f) }, el('b', {}, title(f)), el('small', {}, [f.year, ...other(f)].join(' · ')));
-  return el('div', { className: 'row' }, t, right);
+  return el('div', { className: 'row' }, thumb(f), t, right);
 }
 function search() {
   const typed = S.typed.size, q = plain($('q').value);
@@ -262,15 +296,18 @@ function list() {
   $('mine').replaceChildren(...all.slice(0, shown).map(f => row(f, S.answers.get(f.id) === SEEN ? rater(() => S.ratings.get(f.id) || 0, r => log({ k: 'rate', r: [[f.id, r]] })) : null)),
     ...(all.length > shown ? [el('button', { className: 'line close', type: 'button', style: 'margin-top:14px', onclick: () => { shown += 100; list(); } }, `Még ${fmt(all.length - shown)} film`)] : []),
     ...(all.length ? [] : [el('p', { className: 'empty' }, 'Itt még nincs film.')]));
-  $('export').hidden = !downloads || !S.answers.size;
+  $('export').hidden = !S.answers.size;
 }
-$('export').onclick = async () => {
+$('export').onclick = () => {
   const cell = v => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`, word = { 1: 'láttam', 0: 'nem láttam', 2: 'nem tudom' };
   const lines = [['imdb', 'magyar_cim', 'angol_cim', 'eredeti_cim', 'ev', 'valasz', 'ertekeles'], ...[...S.answers].filter(([id]) => model.byId.has(id)).map(([id, a]) => { const f = model.byId.get(id); return ['tt' + String(id).padStart(7, '0'), f.hu, f.en || f.hu, f.orig || f.en || f.hu, f.year, word[a], FACE[S.ratings.get(id)]?.[0] || '']; })];
-  try { await downloads.save({ filename: 'filmtar.csv', data: '\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n') }); } catch { /* a letöltést el lehet utasítani */ }
+  const url = URL.createObjectURL(new Blob(['\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  el('a', { href: url, download: 'filmtar.csv' }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
 /* ---- állás ---- */
+const POSTER_ERROR = { nokey: 'A plakátokhoz még hiányzik a TMDB-kulcs (TMDB_TOKEN a Cloudflare-ben).', key: 'A TMDB nem fogadta el a kulcsot. Ellenőrizd a TMDB_TOKEN értékét a Cloudflare-ben.', tmdb: 'A TMDB most nem válaszol, ezért néhány plakát hiányozhat.' };
 function stats() {
   refit();
   const seen = [...S.answers].filter(x => x[1] === SEEN && model.byId.has(x[0])).map(x => model.byId.get(x[0])), box = $('figures');
@@ -293,14 +330,18 @@ function stats() {
     bars('Műfajok', tally(f => f.genres).slice(0, 10).map(([g, n]) => [GENRE[genres[g]] || genres[g], n])),
     bars('Rendezők, legalább 3 látott filmmel', tally(f => f.dir, 3).slice(0, 10).map(([i, n]) => [names[i], n])),
     bars('Színészek, legalább 3 látott filmmel', tally(f => f.cast, 3).slice(0, 10).map(([i, n]) => [names[i], n]))].filter(Boolean),
-  el('p', { className: 'hint' }, 'Information courtesy of IMDb (https://www.imdb.com). Used with permission.'));
+  ...(POSTER_ERROR[posterError] ? [el('p', { role: 'alert' }, POSTER_ERROR[posterError])] : []),
+  el('p', { className: 'hint' }, 'Information courtesy of IMDb (https://www.imdb.com). Used with permission.'),
+  el('p', { className: 'hint' }, 'Plakátok: ', el('a', { href: 'https://www.themoviedb.org', target: '_blank', rel: 'noopener' }, 'TMDB'), '. This product uses the TMDB API but is not endorsed or certified by TMDB.'));
 }
 
 /* ---- váz ---- */
 function header() {
   if (!S) return;
   const n = [...S.answers.values()].filter(a => a === SEEN).length;
-  $('count').textContent = `${fmt(n)} látott film` + (saveState === 'synced' ? '' : saveState === 'waiting' ? ', mentés folyamatban' : ', csak ezen az eszközön');
+  const text = `${fmt(n)} látott film`;
+  if (saveState === 'login') $('count').replaceChildren(text + ', ', el('a', { href: '/' }, 'lépj be újra a mentéshez'));
+  else $('count').textContent = text + (saveState === 'synced' || !store.get('pending', []).length ? '' : ', mentés folyamatban');
 }
 function go(t) { tab = t; store.set('tab', t); render(); scrollTo(0, 0); if (t === 'search') $('q').focus(); }
 function render() {
@@ -326,9 +367,7 @@ try {
   model = createModel(films, genres.length); model.setKids(['Animation', 'Family'].map(x => genres.indexOf(x)));
   S = replay(events); last = Math.max(0, ...events.map(e => e.t)); tab = TABS.some(t => t[0] === store.get('tab')) ? store.get('tab') : 'explore';
   restoreGrid(); render();
-  const claude = window.claude;
-  claude?.use('downloads').then(d => { downloads = d; if (tab === 'list') list(); }).catch(() => {});
-  claude?.use('db').then(d => { db = d; pull(); }).catch(() => {});
+  pull();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
 } catch (e) {
   console.error(e);
