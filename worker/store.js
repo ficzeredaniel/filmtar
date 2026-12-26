@@ -11,8 +11,9 @@ export class Store extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
-      DROP TABLE IF EXISTS posters; -- a régi, leírás nélküli gyorstár; a films táblába újra lekérjük
-      CREATE TABLE IF NOT EXISTS films (id INTEGER PRIMARY KEY, path TEXT, text TEXT NOT NULL, t INTEGER NOT NULL);
+      DROP TABLE IF EXISTS posters; -- a két régi gyorstár; a tmdb táblába újra lekérjük
+      DROP TABLE IF EXISTS films;
+      CREATE TABLE IF NOT EXISTS tmdb (id INTEGER PRIMARY KEY, path TEXT, still TEXT, text TEXT NOT NULL, t INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS fails (t INTEGER NOT NULL);`);
     this.add(seed); // az első változat válaszai; a már meglévőket kihagyja
   }
@@ -28,22 +29,22 @@ export class Store extends DurableObject {
     return { events: rows.map(r => ({ ...JSON.parse(r.body), id: r.id })), seq: rows.at(-1)?.seq ?? after };
   }
 
-  /** {id: {path: útvonal | null, text: leírás}}; ami hiányzik belőle, azt a TMDB-től kell kérni. */
+  /** {id: {path, still: útvonal | null, text: leírás}}; ami hiányzik belőle, azt a TMDB-től kell kérni. */
   films(ids) {
     const out = {}, now = Date.now();
     for (const id of ids) {
-      const [r] = this.sql.exec('SELECT path, text, t FROM films WHERE id = ?', id).toArray();
-      if (r && now - r.t < (r.path ? KEEP : KEEP_MISSING)) out[id] = { path: r.path, text: r.text };
+      const [r] = this.sql.exec('SELECT path, still, text, t FROM tmdb WHERE id = ?', id).toArray();
+      if (r && now - r.t < (r.path ? KEEP : KEEP_MISSING)) out[id] = { path: r.path, still: r.still, text: r.text };
     }
     return out;
   }
   async saveFilms(found) {
-    for (const [id, { path, text }] of Object.entries(found)) this.sql.exec('INSERT OR REPLACE INTO films (id, path, text, t) VALUES (?, ?, ?, ?)', Number(id), path, text, Date.now());
+    for (const [id, { path, still, text }] of Object.entries(found)) this.sql.exec('INSERT OR REPLACE INTO tmdb (id, path, still, text, t) VALUES (?, ?, ?, ?, ?)', Number(id), path, still, text, Date.now());
     if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
   }
   async alarm() {
-    this.sql.exec('DELETE FROM films WHERE t < ?', Date.now() - KEEP);
-    if (this.sql.exec('SELECT 1 FROM films LIMIT 1').toArray().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
+    this.sql.exec('DELETE FROM tmdb WHERE t < ?', Date.now() - KEEP);
+    if (this.sql.exec('SELECT 1 FROM tmdb LIMIT 1').toArray().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
   }
 
   mayTry() {

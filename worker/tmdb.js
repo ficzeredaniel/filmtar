@@ -1,4 +1,4 @@
-// Plakát és rövid magyar leírás keresése IMDb-azonosító alapján. A TMDB-adat csak megjelenítésre való, a tippelő modell nem kapja meg.
+// Plakát, képkocka és rövid magyar leírás keresése IMDb-azonosító alapján. A TMDB-adat csak megjelenítésre való, a tippelő modell nem kapja meg.
 const API = 'https://api.themoviedb.org/3';
 
 async function find(id, env) {
@@ -9,16 +9,17 @@ async function find(id, env) {
   if (short) url.searchParams.set('api_key', token);
   const r = await fetch(url, { headers: { accept: 'application/json', ...(short ? {} : { authorization: `Bearer ${token}` }) }, signal: AbortSignal.timeout(8000) });
   if (!r.ok) { await r.body?.cancel(); throw new Error(r.status === 401 ? 'key' : 'tmdb'); }
-  const { poster_path: path, overview } = (await r.json()).movie_results?.[0] || {};
-  return { path: /^\/[\w.-]+$/.test(path || '') ? path : null, text: typeof overview === 'string' ? overview.trim().slice(0, 1500) : '' };
+  const { poster_path, backdrop_path, overview } = (await r.json()).movie_results?.[0] || {};
+  const image = p => (/^\/[\w.-]+$/.test(p || '') ? p : null);
+  return { path: image(poster_path), still: image(backdrop_path), text: typeof overview === 'string' ? overview.trim().slice(0, 1500) : '' };
 }
 
-/** {posters: {id: útvonal | null}, texts: {id: leírás}, error?} */
+/** {posters: {id: útvonal | null}, stills: {id: útvonal}, texts: {id: leírás}, error?} */
 export async function findFilms(ids, env, store) {
   const known = await store.films(ids), missing = ids.filter(i => !(i in known));
   const answer = (films, error) => ({
     posters: Object.fromEntries(Object.entries(films).map(([id, f]) => [id, f.path])),
-    texts: Object.fromEntries(Object.entries(films).filter(([, f]) => f.text).map(([id, f]) => [id, f.text])),
+    ...Object.fromEntries([['texts', 'text'], ['stills', 'still']].map(([out, key]) => [out, Object.fromEntries(Object.entries(films).filter(([, f]) => f[key]).map(([id, f]) => [id, f[key]]))])),
     ...(error ? { error } : {}),
   });
   if (!missing.length) return answer(known);

@@ -20,5 +20,6 @@ Helyben: a két értéket írd a `.dev.vars` fájlba, majd `npm start`.
 
 - A napló csak bővül, régi eseményt nem írunk át. A `worker/seed-events.json` az első változat válaszait tölti be.
 - A filmek melletti címke csak a kiválasztás valódi oka lehet, ezt a modell adja (`next()` → `why`).
+- A kör végi felfedezés (`app/finds.js`) csak a válaszokból levezethető, igaz állítás lehet.
 - A TMDB-adat csak megjelenítésre való, a tippelő modell nem kaphatja meg, és legfeljebb kb. 5,5 hónapig tároljuk.
 - Az `app/data/` tartalma IMDb-adat, kizárólag személyes, nem kereskedelmi használatra. A repó maradjon privát.

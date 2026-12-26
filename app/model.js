@@ -3,6 +3,8 @@
 
 export const SEEN = 1, NOT = 0, DUNNO = 2;
 export const GRID = 12, CALIBRATION = 96;
+const AGAIN_AFTER = 5, AGAIN_CHANCE = 0.55, AGAIN_MAX = 2; // üresen hagyott film: ennyi kör után, ekkora esélynél, körönként legfeljebb ennyi
+const PICTURES = 14; // képes körhöz ennyi jelölt, mert nem mindegyikhez van kép
 
 const PERIODS = [1970, 1980, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2024];
 // Kiinduló korszaksúlyok 1996-os születési évhez. A válaszok felülírják.
@@ -81,7 +83,7 @@ export function createModel(films, genreCount, random = Math.random) {
     }
   }
 
-  const chance = f => sigmoid(dot(features(f)));
+  const chance = (f, own) => sigmoid(dot(features(f, own)));
 
   const rank = new Map(films.map((f, i) => [f.id, i])); // a katalógus szavazatszám szerint csökkenő
   const examples = (f, answers, held, same) => films.filter(o => o !== f && answers.get(o.id) === SEEN && !held.has(o.id) && same(o)).slice(0, 3).map(o => o.id);
@@ -144,11 +146,30 @@ export function createModel(films, genreCount, random = Math.random) {
   }
   const calib = calibrationOrder();
 
+  /** Évtizedenként a három legesélyesebb, hogy ne mindig ugyanaz a korszak jöjjön. */
+  const topPerDecade = (list, mean) => [...new Set(list.map(l => l.decade))].flatMap(d => list.filter(l => l.decade === d).sort((a, b) => mean(b) - mean(a)).slice(0, 3));
+
+  /** Téma: műfaj és évtized, vagy egy ember, akitől már legalább három filmet láttál. Az utóbbi tízet nem ismétli. */
+  function pickTheme(ranked, answers, recent) {
+    const lists = new Map(), seen = new Map();
+    const add = (kind, p, theme) => { const l = lists.get(kind) || { kind, ...theme, ps: [] }; if (l.ps.length < GRID) l.ps.push(p); lists.set(kind, l); };
+    for (const f of films) if (answers.get(f.id) === SEEN) for (const n of new Set([...f.dir, ...f.cast])) seen.set(n, (seen.get(n) || 0) + 1);
+    for (const [p, f] of ranked) {
+      const decade = Math.floor(f.year / 10) * 10;
+      for (const genre of f.genres) add(`theme:g${genre}:${decade}`, p, { genre, decade });
+      for (const who of new Set([...f.dir, ...f.cast])) if (seen.get(who) >= 3) add('theme:p' + who, p, { who });
+    }
+    const fresh = [...lists.values()].filter(l => !recent.has(l.kind)), mean = l => l.ps.reduce((a, b) => a + b, 0) / l.ps.length;
+    const people = fresh.filter(l => l.who !== undefined && l.ps.length >= 6), eras = topPerDecade(fresh.filter(l => l.who === undefined && l.ps.length === GRID && mean(l) >= 0.35), mean);
+    const pool = (people.length && (!eras.length || random() < 0.4) ? people .sort((a, b) => mean(b) - mean(a)).slice(0, 12) : eras);
+    return pool[Math.floor(random() * pool.length)];
+  }
+
   /**
    * A következő rács. Visszaad: {films, found, title, phase, why, p}. found: az eltett filmek közül kitaláltak;
-   * why: filmenként a kiválasztás valódi oka; p: filmenként a becsült esély, hogy láttad.
+   * kind: a kör fajtája, ez kerül a naplóba; why: filmenként a kiválasztás valódi oka; p: filmenként a becsült esély, hogy láttad.
    */
-  function next({ answers, held = new Set(), found = new Set(), asked = 0, mode = 'auto', year = 2005 }) {
+  function next({ answers, held = new Set(), found = new Set(), asked = 0, mode = 'auto', year = 2005, blank = new Map(), hits = [] }) {
     const hit = [];
     const open = f => !answers.has(f.id);
     // Az eltett filmet nem kérdezzük meg újra, csak feljegyezzük, hogy a modell eljutott hozzá.
@@ -163,17 +184,27 @@ export function createModel(films, genreCount, random = Math.random) {
     };
     const candidates = test => films.filter(f => (open(f) || (held.has(f.id) && !found.has(f.id))) && test(f))
       .map(f => [chance(f), f]).sort((a, b) => b[0] - a[0]);
-    const result = (list, title, phase, whyOf) => ({ films: list, found: hit, title, phase,
-      why: Object.fromEntries(list.map((f, i) => [f.id, whyOf(f, i)])), p: Object.fromEntries(list.map(f => [f.id, chance(f)])) });
+    const result = (list, title, phase, whyOf, kind = mode) => ({ films: list, found: hit, title, phase, kind,
+      why: Object.fromEntries(list.map((f, i) => [f.id, whyOf(f, i)])), p: Object.fromEntries(list.map(f => [f.id, chance(f, answers.get(f.id))])) });
     // A legesélyesebbek indoklása; a küszöb az utolsó bekerült után következő film pontja.
     const best = (ranked, list, fallback) => {
       const free = ranked.map(c => c[1]).filter(f => !held.has(f.id)), after = free[free.indexOf(list.at(-1)) + 1];
       const cut = after ? dot(features(after)) : -Infinity;
       return f => reason(f, cut, answers, held, fallback);
     };
-    const pick = (test, fallback) => {
+    const pick = (test, fallback, kind = mode) => {
       const ranked = candidates(test), list = take(ranked.map(c => c[1]), GRID);
-      return result(list, null, mode, best(ranked, list, fallback));
+      return result(list, null, mode, best(ranked, list, fallback), kind);
+    };
+    const varied = (ranked, n) => { // sorozatonként és rendezőnként legfeljebb kettő
+      const perSeries = {}, perDir = {};
+      return take(ranked.map(c => c[1]), n, f => {
+        const d = f.dir[0];
+        if ((f.series && perSeries[f.series] >= 2) || perDir[d] >= 2) return false;
+        perSeries[f.series] = (perSeries[f.series] || 0) + 1;
+        perDir[d] = (perDir[d] || 0) + 1;
+        return true;
+      });
     };
 
     if (mode === 'auto' && asked < CALIBRATION) {
@@ -182,7 +213,9 @@ export function createModel(films, genreCount, random = Math.random) {
     }
     if (mode === 'series') {
       const s = new Set(films.filter(f => f.series && answers.get(f.id) === SEEN).map(f => f.series));
-      return result(take(candidates(f => s.has(f.series)).map(c => c[1]), GRID), null, mode,
+      const list = take(candidates(f => s.has(f.series)).map(c => c[1]), GRID), first = f => list.findIndex(o => o.series === f.series);
+      list.sort((a, b) => first(a) - first(b) || a.year - b.year); // egy sorozat részei egymás mellett
+      return result(list, null, mode,
         f => ({ k: 'series', seen: examples(f, answers, new Set(), o => o.series === f.series) }));
     }
     if (mode === 'people') {
@@ -203,6 +236,19 @@ export function createModel(films, genreCount, random = Math.random) {
       return result(take(candidates(has).map(c => c[1]), GRID), who, mode,
         f => ({ k: f.dir.includes(who) ? 'dir' : 'cast', n: who, seen: examples(f, answers, new Set(), has) }));
     }
+    if (mode === 'theme') {
+      const theme = pickTheme(candidates(open), answers, new Set(hits.map(h => h[0]).filter(m => m.startsWith('theme:')).slice(-10)));
+      if (!theme) return result([], null, mode);
+      const { kind, who, genre, decade } = theme;
+      if (who === undefined) return pick(f => f.genres.includes(genre) && Math.floor(f.year / 10) * 10 === decade, undefined, kind);
+      const has = f => f.dir.includes(who) || f.cast.includes(who);
+      return result(take(candidates(has).map(c => c[1]), GRID), who, mode,
+        f => ({ k: f.dir.includes(who) ? 'dir' : 'cast', n: who, seen: examples(f, answers, new Set(), has) }), kind);
+    }
+    if (mode === 'picture') {
+      const ranked = candidates(open), list = varied(ranked, PICTURES);
+      return result(list, null, mode, best(ranked, list));
+    }
     if (mode === 'year') return pick(f => f.year === year);
     if (mode === 'hun') return pick(f => f.hun, { k: 'hun' });
     if (mode === 'kids') {
@@ -210,27 +256,23 @@ export function createModel(films, genreCount, random = Math.random) {
       return pick(f => f.year >= 1970 && f.year <= 2012 && f.genres.some(x => g.has(x)));
     }
 
-    const ranked = candidates(() => true), perSeries = {}, perDir = {};
-    const list = take(ranked.map(c => c[1]), 8, f => {
-      const d = f.dir[0];
-      if ((f.series && perSeries[f.series] >= 2) || perDir[d] >= 2) return false;
-      perSeries[f.series] = (perSeries[f.series] || 0) + 1;
-      perDir[d] = (perDir[d] || 0) + 1;
-      return true;
-    });
+    // Amit régebben üresen hagytál, de a többi válaszod alapján mégis valószínű, egyszer visszajön.
+    const again = [...blank].filter(([id, b]) => b.n === 1 && hits.length - b.at >= AGAIN_AFTER && answers.get(id) === NOT && byId.has(id))
+      .map(([id]) => [chance(byId.get(id), NOT), byId.get(id)]).filter(c => c[0] >= AGAIN_CHANCE).sort((a, b) => b[0] - a[0]).slice(0, AGAIN_MAX).map(c => c[1]);
+    const ranked = candidates(() => true), list = varied(ranked, 8 - again.length);
     const likely = best(ranked, list), sure = list.length;
     const chosen = new Set(list), free = ranked.filter(c => !held.has(c[1].id) && !chosen.has(c[1]));
     const unsure = free.map(([p, f]) => [Math.abs(p - 0.5) + random() * 0.25, f]).sort((a, b) => a[0] - b[0]).slice(0, 200);
     const genres = new Set();
     for (const [, f] of unsure) {
-      if (list.length >= 11) break;
+      if (list.length >= 11 - again.length) break;
       if (f.genres.length && genres.has(f.genres[0])) continue;
       genres.add(f.genres[0]); list.push(f); chosen.add(f);
     }
     const tail = free.filter(c => !chosen.has(c[1]));
     const known = list.length;
-    while (list.length < GRID && tail.length) list.push(tail.splice(Math.floor(random() * tail.length), 1)[0][1]);
-    return result(list, null, 'explore', (f, i) => (i < sure ? likely(f) : { k: i < known ? 'unsure' : 'blind' }));
+    while (list.length < GRID - again.length && tail.length) list.push(tail.splice(Math.floor(random() * tail.length), 1)[0][1]);
+    return result([...list, ...again], null, 'explore', (f, i) => (i < sure ? likely(f) : { k: i < known ? 'unsure' : i < list.length ? 'blind' : 'again' }));
   }
 
   let kidsGenres = new Set();
@@ -258,13 +300,22 @@ export function record(hits) {
 
 /** Események visszajátszása: a sorrendet az időbélyeg adja, így bármelyik eszköz naplója összefésülhető. */
 export function replay(events) {
-  const s = { answers: new Map(), ratings: new Map(), held: new Set(), found: new Set(), typed: new Set(), asked: 0, hits: [] };
+  const s = { answers: new Map(), ratings: new Map(), held: new Set(), found: new Set(), typed: new Set(), asked: 0, hits: [],
+    notes: new Map(), rewatch: new Set(), back: new Set(), blank: new Map() };
   for (const e of [...events].sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1))) {
     for (const [id, a] of e.a || []) {
+      // blank: rácsban üresen hagyott film: n: hányszor, at: hányadik körben utoljára. A kimondott „nem láttam” nem ilyen.
+      const b = s.blank.get(id);
+      if (e.k === 'grid' && a === NOT && e.m !== 'picture') s.blank.set(id, { n: (b?.n || 0) + 1, at: s.hits.length });
+      else if (e.k === 'undo' && b?.n > 1) s.blank.set(id, { ...b, n: b.n - 1 });
+      else s.blank.delete(id);
       if (a === -1) { s.answers.delete(id); s.ratings.delete(id); s.held.delete(id); s.typed.delete(id); s.found.delete(id); }
       else { s.answers.set(id, a); if (a !== SEEN) { s.ratings.delete(id); s.held.delete(id); s.typed.delete(id); } }
     }
     for (const [id, r] of e.r || []) r ? s.ratings.set(id, r) : s.ratings.delete(id);
+    for (const [id, text] of e.n || []) text ? s.notes.set(id, text) : s.notes.delete(id);
+    for (const [id, on] of e.w || []) on ? s.rewatch.add(id) : s.rewatch.delete(id);
+    for (const [id, on] of e.b || []) on ? s.back.add(id) : s.back.delete(id);
     if (e.k === 'type') e.a.forEach(([id]) => s.typed.add(id));
     (e.h || []).forEach(id => s.held.add(id));
     (e.f || []).forEach(id => s.found.add(id));
