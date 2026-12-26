@@ -11,7 +11,8 @@ export class Store extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS posters (id INTEGER PRIMARY KEY, path TEXT, t INTEGER NOT NULL);
+      DROP TABLE IF EXISTS posters; -- a régi, leírás nélküli gyorstár; a films táblába újra lekérjük
+      CREATE TABLE IF NOT EXISTS films (id INTEGER PRIMARY KEY, path TEXT, text TEXT NOT NULL, t INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS fails (t INTEGER NOT NULL);`);
     this.add(seed); // az első változat válaszai; a már meglévőket kihagyja
   }
@@ -27,22 +28,22 @@ export class Store extends DurableObject {
     return { events: rows.map(r => ({ ...JSON.parse(r.body), id: r.id })), seq: rows.at(-1)?.seq ?? after };
   }
 
-  /** {id: útvonal | null}; ami hiányzik belőle, azt a TMDB-től kell kérni. */
-  posters(ids) {
+  /** {id: {path: útvonal | null, text: leírás}}; ami hiányzik belőle, azt a TMDB-től kell kérni. */
+  films(ids) {
     const out = {}, now = Date.now();
     for (const id of ids) {
-      const [r] = this.sql.exec('SELECT path, t FROM posters WHERE id = ?', id).toArray();
-      if (r && now - r.t < (r.path ? KEEP : KEEP_MISSING)) out[id] = r.path;
+      const [r] = this.sql.exec('SELECT path, text, t FROM films WHERE id = ?', id).toArray();
+      if (r && now - r.t < (r.path ? KEEP : KEEP_MISSING)) out[id] = { path: r.path, text: r.text };
     }
     return out;
   }
-  async savePosters(found) {
-    for (const [id, path] of Object.entries(found)) this.sql.exec('INSERT OR REPLACE INTO posters (id, path, t) VALUES (?, ?, ?)', Number(id), path, Date.now());
+  async saveFilms(found) {
+    for (const [id, { path, text }] of Object.entries(found)) this.sql.exec('INSERT OR REPLACE INTO films (id, path, text, t) VALUES (?, ?, ?, ?)', Number(id), path, text, Date.now());
     if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
   }
   async alarm() {
-    this.sql.exec('DELETE FROM posters WHERE t < ?', Date.now() - KEEP);
-    if (this.sql.exec('SELECT 1 FROM posters LIMIT 1').toArray().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
+    this.sql.exec('DELETE FROM films WHERE t < ?', Date.now() - KEEP);
+    if (this.sql.exec('SELECT 1 FROM films LIMIT 1').toArray().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
   }
 
   mayTry() {

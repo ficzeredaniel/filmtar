@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createModel, parseFilms, replay, band, GRID, SEEN, NOT } from '../app/model.js';
+import { createModel, parseFilms, replay, band, guess, record, GRID, SEEN, NOT } from '../app/model.js';
 
 const read = n => JSON.parse(readFileSync(new URL('../app/data/' + n, import.meta.url)));
 const rows = read('films.json'), genres = read('genres.json');
@@ -39,6 +39,45 @@ test('egy látott folytatás megemeli a sorozat többi részének esélyét', ()
   assert.ok(m.chance(hp[3]) > before);
   const g = m.next({ answers: new Map([[hp[0].id, SEEN]]), mode: 'series' });
   assert.ok(g.films.length >= 6 && g.films.every(f => f.series === hp[0].series));
+});
+
+test('minden film mellett valódi ok áll', () => {
+  const m = make(), all = [...m.byId.values()], S = replay(JSON.parse(readFileSync(new URL('../worker/seed-events.json', import.meta.url))));
+  m.fit(S.answers);
+  const isSeen = id => S.answers.get(id) === SEEN;
+  for (const mode of ['auto', 'series', 'people', 'year', 'hun', 'kids']) {
+    const g = m.next({ ...S, mode, year: 2008 });
+    assert.equal(g.films.length, GRID, mode);
+    for (const f of g.films) {
+      const w = g.why[f.id];
+      if (w.seen) assert.ok(w.seen.length && w.seen.every(isSeen));
+      const same = { series: o => o.series === f.series, dir: o => f.dir.includes(w.n) && (mode === 'people' || o.dir.includes(w.n)), cast: o => f.cast.includes(w.n) && (mode === 'people' || o.cast.includes(w.n)) }[w.k];
+      if (same) assert.ok(w.seen.every(id => same(m.byId.get(id))), `${mode} ${f.en}`);
+      if (w.k === 'top') assert.ok(all.indexOf(f) < 500);
+    }
+    if (mode === 'auto') assert.deepEqual(g.films.slice(8).map(f => g.why[f.id].k), ['unsure', 'unsure', 'unsure', 'blind']);
+  }
+});
+
+test('kapcsolat csak akkor ok, ha az döntött', () => {
+  const m = make(), empty = m.next({ answers: new Map(), asked: 96 });
+  assert.ok(empty.films.every(f => !empty.why[f.id].seen));
+});
+
+test('az eltett film nem szerepel okként', () => {
+  const m = make(), hp = [...m.byId.values()].filter(f => f.en.startsWith('Harry Potter and')), answers = new Map(hp.slice(0, 3).map(f => [f.id, SEEN])), held = new Set([hp[0].id]);
+  m.fit(answers, held);
+  const g = m.next({ answers, held, asked: 96 });
+  assert.ok(g.films.every(f => !g.why[f.id].seen?.includes(hp[0].id)));
+});
+
+test('fogadás: a tipp az esélyek összege, a mérleg az utolsó tíz körből', () => {
+  assert.equal(guess([{ id: 1 }, { id: 2 }], { 1: 0.9, 2: 0.8 }), 2);
+  assert.equal(guess([{ id: 1 }], undefined), null);
+  const e = (i, g, seen) => ({ id: 'g' + i, t: i, k: 'grid', m: 'auto', a: [[i * 10, seen], [i * 10 + 1, seen]], ...(g === null ? {} : { g }) });
+  const events = [e(1, null, 1), e(2, 1, 1), e(3, 0, 1)];
+  assert.deepEqual(record(replay(events).hits), { n: 2, wins: 1, miss: 1.5 });
+  assert.equal(record(replay([...events, { id: 'u', t: 9, k: 'undo', m: 'g3', a: [[30, -1], [31, -1]] }]).hits).n, 1);
 });
 
 test('visszajátszás: sorrendfüggetlen, visszavonható', () => {
