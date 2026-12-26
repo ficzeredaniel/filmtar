@@ -1,4 +1,4 @@
-import { createModel, parseFilms, replay, band, GRID, CALIBRATION, SEEN, NOT, DUNNO } from './model.js';
+import { createModel, parseFilms, replay, band, guess, appWins, record, GRID, CALIBRATION, SEEN, NOT, DUNNO } from './model.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -36,12 +36,32 @@ const FILTERS = [['seen', 'Láttam'], ['unrated', 'Értékelésre vár'], ['dunn
 const FACE = { 1: ['Nem tetszett', 'M8 16.5c1-1.6 2.4-2.3 4-2.3s3 .7 4 2.3'], 2: ['Elment', 'M8.3 15.3h7.4'], 3: ['Tetszett', 'M7.8 14c1 1.8 2.4 2.7 4.2 2.7s3.2-.9 4.2-2.7'] };
 
 let films, names, genres, model, S, events = store.get('events', []);
-let grid = null, marks = {}, mode = store.get('mode', 'auto'), year = store.get('year', 2008), tab = 'explore', filter = 'seen', shown = 60;
+let grid = null, marks = {}, picked = null, mode = store.get('mode', 'auto'), year = store.get('year', 2008), tab = 'explore', filter = 'seen', shown = 60;
 let saveState = 'waiting', fitted = false, last = 0;
 
 const title = f => f.hu || f.en;
 const look = f => LOOK.find(l => !l[0] || f.genres.some(g => genres[g] === l[0]));
 const other = f => [...new Set([f.hu ? f.en : '', f.orig])].filter(Boolean);
+const list3 = ids => ids.map(i => title(model.byId.get(i))).join(', ');
+const pct = p => Math.round(p * 100) + '%';
+const ET = ['egyet sem', '1-et', '2-t', '3-at', '4-et', '5-öt', '6-ot', '7-et', '8-at', '9-et', '10-et', '11-et', '12-t'];
+const span = w => (w.from === null ? `${w.to} előtt` : w.to === null ? `${w.from} óta` : `${w.from}–${w.to - 1}`);
+// Miért látod: [rövid címke, teljes mondat]. Az okot a modell adja, itt csak szöveggé válik.
+const WHY = {
+  series: w => ['Láttad: ' + title(model.byId.get(w.seen[0])), `Azért látod, mert ugyanabból a sorozatból láttad: ${list3(w.seen)}.`],
+  dir: w => [names[w.n], `Azért látod, mert ${names[w.n]} rendezte. Tőle láttad: ${list3(w.seen)}.`],
+  cast: w => [names[w.n], `Azért látod, mert ${names[w.n]} szerepel benne. Vele láttad: ${list3(w.seen)}.`],
+  top: () => ['Nagyon népszerű', 'Azért látod, mert a katalógus 500 legtöbbet értékelt filmje közé tartozik.'],
+  known: () => ['Népszerű', 'Azért látod, mert sokan látták, és a válaszaid alapján is esélyes.'],
+  era: () => ['Korának ismert filmje', 'Azért látod, mert a maga korszakából sokan ismerik.'],
+  genre: w => ['Műfaj: ' + (GENRE[genres[w.n]] || genres[w.n]), 'Azért látod, mert a válaszaid alapján ebből a műfajból sokat láttál.'],
+  period: w => [span(w), `Azért látod, mert a becslésem szerint ebből a korszakból (${span(w)}) sokat láttál.`],
+  mixed: () => ['Több apró jel', 'Azért látod, mert több apró jel együtt teszi esélyessé.'],
+  hun: () => ['Magyar film', 'Azért látod, mert az ismertebb magyar filmek közé tartozik.'],
+  unsure: (w, p) => ['Bizonytalan vagyok', `Azért látod, mert nem tudom eldönteni, láttad-e: ${pct(p)} esélyt adok rá.`],
+  blind: () => ['Vakpróba', 'Véletlenül választottam, hogy kiderüljön, mit nem veszek észre rólad.'],
+};
+const why = f => { const w = grid?.films.includes(f) && grid.why?.[f.id]; return w ? [...WHY[w.k](w, grid.p[f.id]), w.k] : null; };
 const fmt = n => Math.round(n).toLocaleString('hu-HU');
 
 /* ---- mentés: csak bővülő napló, helyben és a szerveren ---- */
@@ -94,11 +114,13 @@ async function pull() {
   await push();
 }
 
-/* ---- plakátok: a TMDB-ről, csak megjelenítésre ---- */
-const paths = new Map(), waiting = new Map();
+/* ---- plakátok és leírások: a TMDB-ről, csak megjelenítésre ---- */
+const paths = new Map(), texts = new Map(), waiting = new Map();
 let posterError = '', posterTimer = 0;
-function wantPoster(f, size, show) {
+/** A show a betöltött plakátot kapja, a ready akkor fut, amikor a leírás megjött (akkor is, ha üres). */
+function wantPoster(f, size, show, ready) {
   const use = p => {
+    ready?.();
     if (!p) return;
     const img = el('img', { alt: '', decoding: 'async', onload: () => show(img) });
     img.src = `https://image.tmdb.org/t/p/${size}${p}`;
@@ -115,7 +137,7 @@ async function askPosters() {
     try {
       const r = await api('posters?ids=' + part.map(x => x[0]).join(','));
       posterError = r.error || '';
-      for (const [id, uses] of part) if (id in r.posters) { paths.set(id, r.posters[id]); uses.forEach(u => u(r.posters[id])); }
+      for (const [id, uses] of part) if (id in r.posters) { paths.set(id, r.posters[id]); texts.set(id, r.texts?.[id] || ''); uses.forEach(u => u(r.posters[id])); }
     } catch (e) { if (e.status === 401) { failed(e); header(); } return; }
   }
 }
@@ -125,19 +147,21 @@ function thumb(f) {
   return box;
 }
 
+const sentence = t => t.match(/^.{40,}?[.!?…]+["”]?(?=\s|$)/su)?.[0] || t;
+
 /* ---- rács ---- */
 function refit() { if (!fitted) { model.fit(S.answers, S.held, S.typed); fitted = true; } }
 function newGrid() {
   refit();
   const g = model.next({ ...S, mode, year });
   if (g.found.length) log({ k: 'found', f: g.found });
-  grid = g; marks = {}; keepGrid();
+  grid = g; marks = {}; picked = null; keepGrid();
 }
-const keepGrid = () => store.set('grid', grid && { ids: grid.films.map(f => f.id), title: grid.title, phase: grid.phase, marks });
+const keepGrid = () => store.set('grid', grid && { ids: grid.films.map(f => f.id), title: grid.title, phase: grid.phase, why: grid.why, p: grid.p, marks });
 function restoreGrid() {
   const g = store.get('grid', null);
   if (!g || !g.ids?.length || g.ids.some(i => !model.byId.has(i) || S.answers.has(i))) return;
-  grid = { films: g.ids.map(i => model.byId.get(i)), title: g.title, phase: g.phase }; marks = g.marks || {};
+  grid = { films: g.ids.map(i => model.byId.get(i)), title: g.title, phase: g.phase, why: g.why, p: g.p }; marks = g.marks || {};
 }
 function rater(get, set) {
   const box = el('div', { className: 'rate', role: 'group', 'aria-label': 'Értékelés' });
@@ -157,8 +181,7 @@ function tile(f) {
   p.append(el('b', {}, title(f)), ...(other(f).length ? [el('i', {}, other(f).join(' · '))] : []), el('u', {}, String(f.year)), el('span', { className: 'flag' }));
   const face = el('div', { className: 'face' }), name = el('span', { className: 'name', 'aria-hidden': 'true' }, title(f));
   wantPoster(f, 'w342', img => { p.prepend(img); t.classList.add('has'); });
-  const info = el('button', { className: 'info', type: 'button', 'aria-label': title(f) + ' adatai' }, el('span', {}, 'i'));
-  info.onclick = () => card(f, true);
+  const reason = why(f), tag = reason && el('span', { className: 'why' + (reason[2] === 'series' || reason[2] === 'dir' || reason[2] === 'cast' ? ' link' : '') }, reason[0]);
   const rate = rater(() => marks[f.id]?.r || 0, r => { marks[f.id].r = r; keepGrid(); });
   const paint = () => {
     const m = marks[f.id]?.a ?? 0;
@@ -166,13 +189,40 @@ function tile(f) {
     p.querySelector('.flag').textContent = m === SEEN ? 'Láttam' : m === DUNNO ? 'Nem tudom' : '';
     p.setAttribute('aria-label', `${title(f)}, ${f.year}: ${m === SEEN ? 'láttam' : m === DUNNO ? 'nem tudom' : 'nincs jelölve'}`);
   };
-  p.onclick = () => {
+  const held = onHold(p, () => card(f, true));
+  p.onclick = e => {
+    if (held(e)) return;
     const m = marks[f.id]?.a ?? 0;
     if (m === 0) marks[f.id] = { a: SEEN, r: 0 }; else if (m === SEEN) marks[f.id] = { a: DUNNO }; else delete marks[f.id];
-    keepGrid(); paint(); doneLabel();
+    keepGrid(); paint(); doneLabel(); picked = f; strip();
+    t.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
-  face.append(p, info); t.append(face, name, rate); paint();
+  face.append(p); t.append(face, name, ...(tag ? [tag] : []), rate); paint();
   return t;
+}
+/** Hosszú nyomás vagy jobb gomb. Visszaad: a kattintás a hosszú nyomás vége volt-e. */
+function onHold(b, act) {
+  let timer = 0, x = 0, y = 0, fired = false;
+  const cancel = () => clearTimeout(timer);
+  const fire = () => { cancel(); if (!fired) { fired = true; act(); } };
+  b.addEventListener('pointerdown', e => { cancel(); fired = false; if (e.button) return; x = e.clientX; y = e.clientY; timer = setTimeout(fire, 450); });
+  b.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, cancel);
+  b.addEventListener('contextmenu', e => { e.preventDefault(); fire(); });
+  return e => fired && e.detail > 0; // a billentyűzetes kattintásnál a detail 0
+}
+/** Alsó sáv: a legutóbb megkoppintott film, a gyűjtés megszakítása nélkül. */
+function strip() {
+  const s = $('strip'), f = grid?.films.includes(picked) ? picked : null;
+  s.hidden = !f; document.body.classList.toggle('stripped', !!f);
+  if (!f) return s.replaceChildren();
+  const people = [f.dir.length ? 'R: ' + names[f.dir[0]] : '', f.cast.slice(0, 3).map(i => names[i]).join(', ')].filter(Boolean).join(' · ');
+  const plot = el('p', { className: 'plot' }), reason = why(f);
+  const fill = () => { plot.textContent = sentence(texts.get(f.id) || ''); };
+  s.replaceChildren(el('div', {}, el('b', {}, title(f)), ' ', el('span', {}, String(f.year))),
+    el('button', { className: 'more', type: 'button', 'aria-label': title(f) + ' lapja', onclick: () => card(f, true) }, 'Több'),
+    el('p', {}, people), plot, ...(reason ? [el('p', { className: 'because' }, reason[1])] : []));
+  if (paths.has(f.id)) fill(); else wantPoster(f, 'w92', () => {}, fill);
 }
 function doneLabel() {
   const n = Object.keys(marks).length;
@@ -184,16 +234,39 @@ const lastGrid = () => { const gone = new Set(events.filter(e => e.k === 'undo')
 $('done').onclick = () => {
   const a = grid.films.filter(f => !S.answers.has(f.id)).map(f => [f.id, marks[f.id]?.a ?? NOT]);
   const r = grid.films.filter(f => marks[f.id]?.r).map(f => [f.id, marks[f.id].r]);
-  log({ k: 'grid', m: mode, a, ...(r.length ? { r } : {}) });
+  const tip = guess(grid.films, grid.p), old = grid;
+  log({ k: 'grid', m: mode, a, ...(r.length ? { r } : {}), ...(tip === null ? {} : { g: tip }) });
+  store.set('last', { id: events.at(-1).id, why: old.why, p: old.p });
   newGrid(); render(); scrollTo(0, 0);
+  if (tip !== null) result(tip, old, a);
 };
 $('undo').onclick = () => {
   const e = lastGrid(); if (!e) return;
   const old = Object.fromEntries(e.a.filter(x => x[1] !== NOT).map(([i, v]) => [i, { a: v, r: (e.r || []).find(x => x[0] === i)?.[1] || 0 }]));
   log({ k: 'undo', m: e.id, a: e.a.map(([i]) => [i, -1]) });
-  grid = { films: e.a.map(([i]) => model.byId.get(i)).filter(Boolean), title: null, phase: 'undo' }; marks = old; keepGrid();
+  grid = { films: e.a.map(([i]) => model.byId.get(i)).filter(Boolean), title: null, phase: 'undo' }; marks = old; picked = null;
+  const kept = store.get('last', null); // az okok és az esélyek csak ezen az eszközön vannak meg
+  if (kept?.id === e.id) { grid.why = kept.why; grid.p = kept.p; }
+  keepGrid();
   render(); scrollTo(0, 0);
 };
+
+/** A kör vége: ki nyert, mi lepte meg az appot, és mennyire ismer már. */
+function result(tip, g, a) {
+  const d = $('result'), seen = a.filter(x => x[1] === SEEN).length, app = appWins(tip, seen), rec = record(S.hits);
+  // A legnagyobb tévedés: láttad, pedig nem hitte, vagy fordítva. A „nem tudom” nem számít.
+  const [miss] = a.filter(x => x[1] !== DUNNO).map(([id, v]) => [v === SEEN ? 1 - g.p[id] : g.p[id], id, v]).sort((x, y) => y[0] - x[0]);
+  const box = (n, t, won) => el('div', { className: won ? 'won' : '' }, el('span', { className: 'big' }, String(n)), t);
+  d.replaceChildren(
+    el('h2', { id: 'resulttitle' }, tip === seen ? 'Pontosan eltaláltam!' : app ? 'Ezt én nyertem.' : 'Kifogtál rajtam!'),
+    el('div', { className: 'duel' }, box(tip, 'ennyit tippeltem', app), box(seen, 'ennyit láttál', !app)),
+    ...(miss && miss[0] > 0.5 ? [el('p', {}, miss[2] === SEEN ? 'Erre nem számítottam: láttad ezt: ' : 'Ebben biztosabb voltam: nem láttad ezt: ', el('b', {}, title(model.byId.get(miss[1]))), `. ${pct(g.p[miss[1]])} esélyt adtam rá, hogy láttad.`)] : []),
+    el('p', { className: 'hint' }, recordText(rec)),
+    el('button', { className: 'main', type: 'button', onclick: () => d.close() }, 'Következő kör'));
+  d.showModal();
+}
+const recordText = r => (r.n < 2 ? 'Néhány kör múlva az is látszik, mennyire ismerlek már.' : `Az utolsó ${r.n} körből ${r.wins} az enyém, ${r.n - r.wins} a tiéd. Átlagosan ${r.miss.toLocaleString('hu-HU', { maximumFractionDigits: 1 })} filmmel tévedek.`);
+$('result').addEventListener('click', e => { if (e.target === $('result')) $('result').close(); });
 
 function notice() {
   const n = $('notice'); n.replaceChildren(); n.hidden = true;
@@ -209,11 +282,14 @@ function explore() {
   $('yearbox').hidden = mode !== 'year'; $('year').value = year;
   if (!grid) newGrid();
   notice();
+  const tip = guess(grid.films, grid.p);
+  $('bet').hidden = tip === null;
+  if (tip !== null) $('bet').replaceChildren('Szerintem ezek közül ', el('b', {}, ET[tip]), ' láttál. Ha legfeljebb eggyel tévedek, én nyerek.');
   const calib = grid.phase === 'calibration';
   $('gridtitle').textContent = grid.title !== null && grid.title !== undefined ? names[grid.title] + ' filmjei' : calib ? `Ismerkedés, ${Math.floor(S.asked / GRID) + 1}. rács a 8-ból` : 'Melyiket láttad?';
   const none = { series: 'Még nincs olyan filmed, amelynek volna nem kérdezett folytatása.', people: 'Ehhez legalább három látott film kell ugyanattól az alkotótól.' };
   $('grid').replaceChildren(...(grid.films.length ? grid.films.map(tile) : [el('p', { className: 'empty', style: 'grid-column:1/-1' }, none[mode] || 'Itt már minden filmet megkérdeztem.')]));
-  doneLabel();
+  doneLabel(); strip();
 }
 
 /* ---- egy film ---- */
@@ -226,6 +302,7 @@ function card(f, inGrid) {
   add('Eredeti cím', f.orig || (f.hun ? '' : f.en || f.hu));
   add('Rendező', f.dir.map(i => names[i]).join(', ')); add('Szereplők', f.cast.map(i => names[i]).join(', '));
   add('Műfaj', f.genres.map(g => GENRE[genres[g]] || genres[g]).join(', ')); add('IMDb', `${f.rating.toLocaleString('hu-HU')} (${fmt(f.votes)} szavazat)`);
+  const reason = why(f), plot = el('p', { className: 'plot' });
   const live = inGrid && !S.answers.has(f.id), now = () => live ? marks[f.id]?.a : S.answers.get(f.id);
   const rateBox = el('div');
   const choice = el('div', { className: 'choice', role: 'group', 'aria-label': 'Láttad?' });
@@ -239,11 +316,11 @@ function card(f, inGrid) {
   };
   paint();
   const art = el('span', { className: 'art' });
-  wantPoster(f, 'w342', img => art.append(img));
+  wantPoster(f, 'w342', img => art.append(img), () => { plot.textContent = texts.get(f.id) || ''; });
   const q = encodeURIComponent(`${f.en || f.hu} ${f.year} trailer`);
   c.replaceChildren(
     el('div', { className: 'top' }, el('div', {}, el('h2', { id: 'cardtitle' }, title(f)), el('p', {}, [f.year, f.min && f.min + ' perc'].filter(Boolean).join(', '))), art),
-    el('div', { className: 'body' }, dl, choice, rateBox,
+    el('div', { className: 'body' }, ...(reason ? [el('p', { className: 'because' }, reason[1])] : []), plot, dl, choice, rateBox,
       el('div', { className: 'links' }, el('a', { href: 'https://www.youtube.com/results?search_query=' + q, target: '_blank', rel: 'noopener' }, 'Előzetes a YouTube-on'),
         el('a', { href: `https://www.imdb.com/title/tt${String(f.id).padStart(7, '0')}/`, target: '_blank', rel: 'noopener' }, 'Képek és leírás az IMDb-n')),
       el('button', { className: 'line close', type: 'button', onclick: () => c.close() }, 'Bezárás')));
@@ -323,6 +400,8 @@ function stats() {
     const k = [...S.held].filter(i => S.found.has(i)).length, [a, b] = band(k, S.held.size);
     notes.push(`Ellenőrző lista: az eltett ${S.held.size} filmből ${k} filmhez jutottam el magamtól. Ez alapján a lefedettség ${Math.round(a * 100)}–${Math.round(b * 100)}% között lehet.`);
   }
+  const rec = record(S.hits);
+  if (rec.n) notes.push('Fogadás: ' + recordText(rec));
   const bars = (head, pairs) => { const top = Math.max(1, ...pairs.map(p => p[1])); return pairs.length ? el('section', {}, el('h3', {}, head), ...pairs.map(([t, n]) => el('div', { className: 'bar' }, el('span', {}, t), el('i', { style: `width:${n / top * 100}%` }), el('span', {}, fmt(n))))) : null; };
   const tally = (get, min = 1) => { const m = new Map(); seen.forEach(f => get(f).forEach(k => m.set(k, (m.get(k) || 0) + 1))); return [...m].filter(x => x[1] >= min).sort((a, b) => b[1] - a[1]); };
   box.replaceChildren(figs, ...notes.map(t => el('p', {}, t)), ...[
@@ -332,7 +411,7 @@ function stats() {
     bars('Színészek, legalább 3 látott filmmel', tally(f => f.cast, 3).slice(0, 10).map(([i, n]) => [names[i], n]))].filter(Boolean),
   ...(POSTER_ERROR[posterError] ? [el('p', { role: 'alert' }, POSTER_ERROR[posterError])] : []),
   el('p', { className: 'hint' }, 'Information courtesy of IMDb (https://www.imdb.com). Used with permission.'),
-  el('p', { className: 'hint' }, 'Plakátok: ', el('a', { href: 'https://www.themoviedb.org', target: '_blank', rel: 'noopener' }, 'TMDB'), '. This product uses the TMDB API but is not endorsed or certified by TMDB.'));
+  el('p', { className: 'hint' }, 'Plakátok és leírások: ', el('a', { href: 'https://www.themoviedb.org', target: '_blank', rel: 'noopener' }, 'TMDB'), '. This product uses the TMDB API but is not endorsed or certified by TMDB.'));
 }
 
 /* ---- váz ---- */

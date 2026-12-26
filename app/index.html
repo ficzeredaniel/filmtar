@@ -17,7 +17,8 @@
   <nav class="chips" id="modes" aria-label="Bejárás módja"></nav>
   <div id="notice" hidden></div>
   <div class="head"><h2 id="gridtitle">Melyiket láttad?</h2><label id="yearbox" hidden>Év <select id="year"></select></label></div>
-  <p class="hint" id="hint">Egy koppintás: láttam. Kettő: nem tudom. Amit üresen hagysz, azt nem láttad.</p>
+  <p id="bet" hidden></p>
+  <p class="hint" id="hint">Koppintás: láttam, még egy: nem tudom. Hosszan nyomva: részletek.</p>
   <div id="grid"></div>
 </main>
 
@@ -36,9 +37,10 @@
 
 <main id="stats" hidden><h2>Hol tartok?</h2><div id="figures"></div></main>
 
-<div id="action"><button id="undo" class="line" disabled>Vissza</button><button id="done" class="main">Kész, a többit nem láttam</button></div>
+<div id="action"><div id="strip" role="status" hidden></div><button id="undo" class="line" disabled>Vissza</button><button id="done" class="main">Kész, a többit nem láttam</button></div>
 <nav id="tabs" aria-label="Fő menü"></nav>
 <dialog id="card" aria-labelledby="cardtitle"></dialog>
+<dialog id="result" aria-labelledby="resulttitle"></dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

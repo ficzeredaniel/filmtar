@@ -10,9 +10,9 @@ const PERIOD_PRIOR = [-1.6, -1.1, -0.5, -0.1, 0.2, 0.4, 0.5, 0.4, 0.3, 0.1, -0.2
 const period = y => { let i = 0; while (i < PERIODS.length && y >= PERIODS[i]) i++; return i; };
 const sigmoid = z => 1 / (1 + Math.exp(-z));
 
-export function parseFilms(rows) {
+export function parseFilms(rows) { // több szerepnél az IMDb ugyanazt a színészt többször is felsorolja
   return rows.map(r => ({ id: r[0], hu: r[1], en: r[2], orig: r[3], year: r[4], min: r[5], genres: r[6],
-    votes: r[7], rating: r[8], dir: r[9], cast: r[10], series: r[11], hun: r[12] }));
+    votes: r[7], rating: r[8], dir: [...new Set(r[9])], cast: [...new Set(r[10])], series: r[11], hun: r[12] }));
 }
 
 export function createModel(films, genreCount, random = Math.random) {
@@ -83,6 +83,42 @@ export function createModel(films, genreCount, random = Math.random) {
 
   const chance = f => sigmoid(dot(features(f)));
 
+  const rank = new Map(films.map((f, i) => [f.id, i])); // a katalógus szavazatszám szerint csökkenő
+  const examples = (f, answers, held, same) => films.filter(o => o !== f && answers.get(o.id) === SEEN && !held.has(o.id) && same(o)).slice(0, 3).map(o => o.id);
+
+  /** A film kapcsolatai a látottakhoz, a legerősebb elöl: [súly, ok]. */
+  function links(f, answers, held) {
+    const out = [];
+    const add = (weight, k, n, same) => { if (weight > 0) out.push([weight, { k, ...(n === undefined ? {} : { n }), seen: examples(f, answers, held, same) }]); };
+    if (f.series) add(w[2] * link('s' + f.series), 'series', undefined, o => o.series === f.series);
+    if (f.dir.length) {
+      const d = f.dir.reduce((a, b) => (link('d' + b) > link('d' + a) ? b : a));
+      add(w[3] * link('d' + d), 'dir', d, o => o.dir.includes(d));
+    }
+    if (f.cast.length) {
+      const c = f.cast.reduce((a, b) => (link('c' + b) > link('c' + a) ? b : a));
+      add(w[4] * link('c' + c), 'cast', c, o => o.cast.includes(c));
+    }
+    return out.filter(x => x[1].seen.length).sort((a, b) => b[0] - a[0]);
+  }
+
+  /**
+   * Miért került a film a legesélyesebbek közé. Kapcsolatot csak akkor mond, ha az döntött:
+   * nélküle a film a küszöb (az első kimaradt film pontja) alá esne.
+   */
+  function reason(f, cut, answers, held, fallback) {
+    const x = features(f), z = dot(x);
+    const linked = x.reduce((s, [i, v]) => (i >= 2 && i <= 4 ? s + w[i] * v : s), 0);
+    const [top] = links(f, answers, held);
+    if (top && linked > 0 && z - linked < cut) return top[1];
+    if (fallback) return fallback;
+    const parts = x.filter(([i]) => i === 1 || i >= G0).map(([i, v]) => [w[i] * v, i]).sort((a, b) => b[0] - a[0]);
+    const [[weight, i]] = parts;
+    if (weight > 0 && i >= P0) return { k: 'period', from: PERIODS[f.per - 1] ?? null, to: PERIODS[f.per] ?? null };
+    if (weight > 0 && i >= G0) return { k: 'genre', n: i - G0 };
+    return { k: rank.get(f.id) < 500 ? 'top' : rank.get(f.id) < 3000 ? 'known' : 'mixed' };
+  }
+
   function calibrationOrder() {
     const quota = [3, 4, 9, 8, 9, 12, 13, 13, 10, 7, 8]; // korszakonként, összesen 96
     const used = new Set(), lists = quota.map((q, p) => {
@@ -108,7 +144,10 @@ export function createModel(films, genreCount, random = Math.random) {
   }
   const calib = calibrationOrder();
 
-  /** A következő rács. Visszaad: {films, found, title, phase}. found: az eltett filmek közül kitaláltak. */
+  /**
+   * A következő rács. Visszaad: {films, found, title, phase, why, p}. found: az eltett filmek közül kitaláltak;
+   * why: filmenként a kiválasztás valódi oka; p: filmenként a becsült esély, hogy láttad.
+   */
   function next({ answers, held = new Set(), found = new Set(), asked = 0, mode = 'auto', year = 2005 }) {
     const hit = [];
     const open = f => !answers.has(f.id);
@@ -124,15 +163,27 @@ export function createModel(films, genreCount, random = Math.random) {
     };
     const candidates = test => films.filter(f => (open(f) || (held.has(f.id) && !found.has(f.id))) && test(f))
       .map(f => [chance(f), f]).sort((a, b) => b[0] - a[0]);
-    const result = (list, title, phase) => ({ films: list, found: hit, title, phase });
+    const result = (list, title, phase, whyOf) => ({ films: list, found: hit, title, phase,
+      why: Object.fromEntries(list.map((f, i) => [f.id, whyOf(f, i)])), p: Object.fromEntries(list.map(f => [f.id, chance(f)])) });
+    // A legesélyesebbek indoklása; a küszöb az utolsó bekerült után következő film pontja.
+    const best = (ranked, list, fallback) => {
+      const free = ranked.map(c => c[1]).filter(f => !held.has(f.id)), after = free[free.indexOf(list.at(-1)) + 1];
+      const cut = after ? dot(features(after)) : -Infinity;
+      return f => reason(f, cut, answers, held, fallback);
+    };
+    const pick = (test, fallback) => {
+      const ranked = candidates(test), list = take(ranked.map(c => c[1]), GRID);
+      return result(list, null, mode, best(ranked, list, fallback));
+    };
 
     if (mode === 'auto' && asked < CALIBRATION) {
       const list = take(calib, GRID);
-      if (list.length === GRID) return result(list, null, 'calibration');
+      if (list.length === GRID) return result(list, null, 'calibration', f => (f.hun ? { k: 'hun' } : { k: rank.get(f.id) < 500 ? 'top' : 'era' }));
     }
     if (mode === 'series') {
       const s = new Set(films.filter(f => f.series && answers.get(f.id) === SEEN).map(f => f.series));
-      return result(take(candidates(f => s.has(f.series)).map(c => c[1]), GRID), null, mode);
+      return result(take(candidates(f => s.has(f.series)).map(c => c[1]), GRID), null, mode,
+        f => ({ k: 'series', seen: examples(f, answers, new Set(), o => o.series === f.series) }));
     }
     if (mode === 'people') {
       const seen = new Map(), rest = new Map();
@@ -145,16 +196,18 @@ export function createModel(films, genreCount, random = Math.random) {
           else rest.set(n, (rest.get(n) || 0) + p);
         }
       }
-      let best = null, top = 0;
-      for (const [n, k] of seen) if (k >= 3 && (rest.get(n) || 0) > top) { top = rest.get(n); best = n; }
-      if (best === null) return result([], null, mode);
-      return result(take(candidates(f => f.dir.includes(best) || f.cast.includes(best)).map(c => c[1]), GRID), best, mode);
+      let who = null, top = 0;
+      for (const [n, k] of seen) if (k >= 3 && (rest.get(n) || 0) > top) { top = rest.get(n); who = n; }
+      if (who === null) return result([], null, mode);
+      const has = f => f.dir.includes(who) || f.cast.includes(who);
+      return result(take(candidates(has).map(c => c[1]), GRID), who, mode,
+        f => ({ k: f.dir.includes(who) ? 'dir' : 'cast', n: who, seen: examples(f, answers, new Set(), has) }));
     }
-    const tests = { year: f => f.year === year, hun: f => f.hun };
-    if (tests[mode]) return result(take(candidates(tests[mode]).map(c => c[1]), GRID), null, mode);
+    if (mode === 'year') return pick(f => f.year === year);
+    if (mode === 'hun') return pick(f => f.hun, { k: 'hun' });
     if (mode === 'kids') {
       const g = kidsGenres;
-      return result(take(candidates(f => f.year >= 1970 && f.year <= 2012 && f.genres.some(x => g.has(x))).map(c => c[1]), GRID), null, mode);
+      return pick(f => f.year >= 1970 && f.year <= 2012 && f.genres.some(x => g.has(x)));
     }
 
     const ranked = candidates(() => true), perSeries = {}, perDir = {};
@@ -165,6 +218,7 @@ export function createModel(films, genreCount, random = Math.random) {
       perDir[d] = (perDir[d] || 0) + 1;
       return true;
     });
+    const likely = best(ranked, list), sure = list.length;
     const chosen = new Set(list), free = ranked.filter(c => !held.has(c[1].id) && !chosen.has(c[1]));
     const unsure = free.map(([p, f]) => [Math.abs(p - 0.5) + random() * 0.25, f]).sort((a, b) => a[0] - b[0]).slice(0, 200);
     const genres = new Set();
@@ -174,8 +228,9 @@ export function createModel(films, genreCount, random = Math.random) {
       genres.add(f.genres[0]); list.push(f); chosen.add(f);
     }
     const tail = free.filter(c => !chosen.has(c[1]));
+    const known = list.length;
     while (list.length < GRID && tail.length) list.push(tail.splice(Math.floor(random() * tail.length), 1)[0][1]);
-    return result(list, null, 'explore');
+    return result(list, null, 'explore', (f, i) => (i < sure ? likely(f) : { k: i < known ? 'unsure' : 'blind' }));
   }
 
   let kidsGenres = new Set();
@@ -191,6 +246,16 @@ export function band(k, n) {
   return [(c - s) / d, (c + s) / d];
 }
 
+/** Az app tippje: ennyit láthattál a rács filmjei közül. Esélyek nélkül (régi vagy visszahozott rács) nincs tipp. */
+export const guess = (list, p) => (p && list.length && list.every(f => f.id in p) ? Math.round(list.reduce((s, f) => s + p[f.id], 0)) : null);
+/** Az app nyer, ha legfeljebb eggyel téved. */
+export const appWins = (tip, seen) => Math.abs(tip - seen) <= 1;
+/** Az utolsó tíz tippelt kör: {n, wins, miss}, a miss az átlagos tévedés. */
+export function record(hits) {
+  const last = hits.filter(h => h[3] !== null).slice(-10), n = last.length;
+  return { n, wins: last.filter(h => appWins(h[3], h[1])).length, miss: n ? last.reduce((s, h) => s + Math.abs(h[3] - h[1]), 0) / n : 0 };
+}
+
 /** Események visszajátszása: a sorrendet az időbélyeg adja, így bármelyik eszköz naplója összefésülhető. */
 export function replay(events) {
   const s = { answers: new Map(), ratings: new Map(), held: new Set(), found: new Set(), typed: new Set(), asked: 0, hits: [] };
@@ -203,7 +268,7 @@ export function replay(events) {
     if (e.k === 'type') e.a.forEach(([id]) => s.typed.add(id));
     (e.h || []).forEach(id => s.held.add(id));
     (e.f || []).forEach(id => s.found.add(id));
-    if (e.k === 'grid') { s.asked += e.a.length; s.hits.push([e.m, e.a.filter(x => x[1] === SEEN).length, e.a.length]); }
+    if (e.k === 'grid') { s.asked += e.a.length; s.hits.push([e.m, e.a.filter(x => x[1] === SEEN).length, e.a.length, e.g ?? null]); }
     if (e.k === 'undo') { s.asked = Math.max(0, s.asked - e.a.length); s.hits.pop(); }
   }
   return s;

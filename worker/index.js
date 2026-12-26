@@ -1,5 +1,5 @@
 import { authorized, login, page, PASSWORD_MIN } from './auth.js';
-import { findPosters } from './tmdb.js';
+import { findFilms } from './tmdb.js';
 import { validEvent } from './events.js';
 export { Store } from './store.js';
 
@@ -22,7 +22,7 @@ async function api(request, url, env, store) {
   if (route === 'GET /api/posters') {
     const ids = [...new Set((url.searchParams.get('ids') || '').split(',').map(Number))];
     if (ids.length > MAX_POSTERS || !ids.every(i => Number.isSafeInteger(i) && i > 0)) return json({ error: 'ids' }, 400);
-    return json(await findPosters(ids, env, store));
+    return json(await findFilms(ids, env, store));
   }
   return json({ error: 'route' }, 404);
 }
