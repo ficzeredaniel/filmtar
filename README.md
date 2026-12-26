@@ -9,7 +9,7 @@ Személyes, telefonra szabott filmtár: 12-es rácsokban kérdez, és a válaszo
 
 ## Beállítás
 
-A `main` ágból a Cloudflare Workers Builds telepít (`npx wrangler deploy`), a Worker neve `filmtar`. Két titok kell hozzá (Settings, Variables and Secrets):
+A `main` ágból a Cloudflare Workers Builds telepít (`npx wrangler deploy`), a Worker neve `filmtar-app`. Két titok kell hozzá (Settings, Variables and Secrets):
 
 - `APP_PASSWORD`: a belépő jelszó, legalább 12 karakter. Nélküle az oldal zárva marad; a cseréje minden eszközt kiléptet.
 - `TMDB_TOKEN`: a TMDB „API Read Access Token” (a rövid API Key is jó). Nélküle rajzolt plakátok látszanak.
