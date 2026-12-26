@@ -30,7 +30,7 @@ before(async () => {
     calls.push({ url: q.url, auth: q.headers.authorization });
     const hit = q.url.includes('tt0111161');
     s.writeHead(q.url.includes('tt0000500') ? 500 : 200, { 'content-type': 'application/json' });
-    s.end(JSON.stringify({ movie_results: hit ? [{ poster_path: '/remeny.jpg', overview: ' Egy bankár börtönbe kerül. ' }] : [] }));
+    s.end(JSON.stringify({ movie_results: hit ? [{ poster_path: '/remeny.jpg', backdrop_path: '/kocka.jpg', overview: ' Egy bankár börtönbe kerül. ' }] : [] }));
   });
   await new Promise(ok => stub.listen(8792, ok));
   await start({ APP_PASSWORD: PASS, TMDB_TOKEN: 'hosszu.token', TMDB_API: 'http://localhost:8792' });
@@ -70,10 +70,10 @@ test('a régi válaszok megvannak, a napló csak bővül', async () => {
 
 test('plakát és leírás: egyszer kéri a TMDB-től, a hibát nem jegyzi meg', async () => {
   const ask = async ids => (await get('/api/posters?ids=' + ids)).json();
-  assert.deepEqual(await ask('111161,50083'), { posters: { 111161: '/remeny.jpg', 50083: null }, texts: { 111161: 'Egy bankár börtönbe kerül.' } });
+  assert.deepEqual(await ask('111161,50083'), { posters: { 111161: '/remeny.jpg', 50083: null }, texts: { 111161: 'Egy bankár börtönbe kerül.' }, stills: { 111161: '/kocka.jpg' } });
   assert.equal(calls.length, 2); assert.equal(calls[0].auth, 'Bearer hosszu.token');
   await ask('111161,50083'); assert.equal(calls.length, 2);
-  assert.deepEqual(await ask('500'), { posters: {}, texts: {}, error: 'tmdb' });
+  assert.deepEqual(await ask('500'), { posters: {}, texts: {}, stills: {}, error: 'tmdb' });
   await ask('500'); assert.equal(calls.length, 4);
   assert.equal((await get('/api/posters?ids=abc')).status, 400);
 });
@@ -83,7 +83,7 @@ test('újraindítás és jelszócsere: a napló marad, a régi süti nem', async
   assert.equal((await get('/api/events')).status, 401);
   cookie = (await tryLogin(PASS + '-uj')).headers.get('set-cookie').split(';')[0];
   assert.equal((await (await get('/api/events')).json()).events.length, 10);
-  assert.deepEqual(await (await get('/api/posters?ids=111161,68646')).json(), { posters: { 111161: '/remeny.jpg' }, texts: { 111161: 'Egy bankár börtönbe kerül.' }, error: 'nokey' });
+  assert.deepEqual(await (await get('/api/posters?ids=111161,68646')).json(), { posters: { 111161: '/remeny.jpg' }, texts: { 111161: 'Egy bankár börtönbe kerül.' }, stills: { 111161: '/kocka.jpg' }, error: 'nokey' });
   for (let i = 0; i < 10; i++) await tryLogin('rossz');
   assert.equal((await tryLogin(PASS + '-uj')).status, 429);
   assert.equal((await get('/api/events')).status, 200);
@@ -100,5 +100,7 @@ test('eseményellenőrzés', () => {
   assert.ok(!validEvent({ id: 'abc-1', t: 1, k: 'set', a: [[1, 7]] }));
   assert.ok(validEvent({ id: 'abc-1', t: 1, k: 'grid', a: [[1, 1]], g: 7 }));
   assert.ok(!validEvent({ id: 'abc-1', t: 1, k: 'grid', a: [[1, 1]], g: 'hét' }));
+  assert.ok(validEvent({ id: 'abc-1', t: 1, k: 'note', n: [[1, 'szép']] }) && validEvent({ id: 'abc-1', t: 1, k: 'flag', w: [[1, 1]], b: [[1, 0]] }));
+  assert.ok(!validEvent({ id: 'abc-1', t: 1, k: 'note', n: [[1, 'x'.repeat(4001)]] }) && !validEvent({ id: 'abc-1', t: 1, k: 'flag', w: [[1, 2]] }));
   assert.ok(!validEvent(null));
 });

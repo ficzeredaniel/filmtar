@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createModel, parseFilms, replay, band, guess, record, GRID, SEEN, NOT } from '../app/model.js';
+import { discover, milestone } from '../app/finds.js';
 
 const read = n => JSON.parse(readFileSync(new URL('../app/data/' + n, import.meta.url)));
 const rows = read('films.json'), genres = read('genres.json');
@@ -46,7 +47,7 @@ test('minden film mellett valódi ok áll', () => {
   m.fit(S.answers);
   const isSeen = id => S.answers.get(id) === SEEN;
   for (const mode of ['auto', 'series', 'people', 'year', 'hun', 'kids']) {
-    const g = m.next({ ...S, mode, year: 2008 });
+    const g = m.next({ ...S, blank: new Map(), mode, year: 2008 });
     assert.equal(g.films.length, GRID, mode);
     for (const f of g.films) {
       const w = g.why[f.id];
@@ -78,6 +79,48 @@ test('fogadás: a tipp az esélyek összege, a mérleg az utolsó tíz körből'
   const events = [e(1, null, 1), e(2, 1, 1), e(3, 0, 1)];
   assert.deepEqual(record(replay(events).hits), { n: 2, wins: 1, miss: 1.5 });
   assert.equal(record(replay([...events, { id: 'u', t: 9, k: 'undo', m: 'g3', a: [[30, -1], [31, -1]] }]).hits).n, 1);
+});
+
+const seeded = () => replay(JSON.parse(readFileSync(new URL('../worker/seed-events.json', import.meta.url))));
+
+test('téma: a megadott műfaj és évtized vagy ember, ismétlés nélkül', () => {
+  const m = make(), S = seeded(), kinds = new Set();
+  m.fit(S.answers);
+  for (let i = 0; i < 10; i++) {
+    const g = m.next({ ...S, mode: 'theme' }), [, genre, decade] = /^theme:g(\d+):(\d+)$/.exec(g.kind) || [], who = Number(/^theme:p(\d+)$/.exec(g.kind)?.[1]);
+    assert.ok(g.films.length >= 6 && !kinds.has(g.kind) && g.kind.length <= 60);
+    for (const f of g.films) assert.ok(genre ? f.genres.includes(+genre) && Math.floor(f.year / 10) * 10 === +decade : f.dir.includes(who) || f.cast.includes(who));
+    kinds.add(g.kind); S.hits.push([g.kind, 0, 12, null]);
+  }
+});
+
+test('az üresen hagyott valószínű film öt kör után egyszer visszajön, a kimondott nem', () => {
+  const m = make(), S = seeded(), kill = 378194; // Kill Bill 2.: üres, az első részt láttad
+  m.fit(S.answers);
+  const again = s => { const g = m.next({ ...s, mode: 'auto' }); assert.equal(new Set(g.films).size, GRID); return g.films.filter(f => g.why[f.id].k === 'again').map(f => f.id); };
+  assert.ok(!again(S).includes(kill), 'az utolsó körben volt, még korai');
+  for (let i = 0; i < 5; i++) S.hits.push(['auto', 0, 12, null]);
+  assert.ok(again(S).includes(kill));
+  S.blank.get(kill).n = 2; assert.ok(!again(S).includes(kill));
+  const log = (m, k = 'grid') => replay([{ id: 'a', t: 1, k, m, a: [[kill, NOT]] }]).blank.size;
+  assert.deepEqual([log('auto'), log('picture'), log(undefined, 'set')], [1, 0, 0]);
+});
+
+test('jegyzet és jelölések: az utolsó érték él, a visszavonás nem törli', () => {
+  const s = replay([{ id: 'a', t: 1, k: 'grid', a: [[1, 1]] }, { id: 'b', t: 2, k: 'note', n: [[1, 'első']] }, { id: 'c', t: 3, k: 'note', n: [[1, 'második']] }, { id: 'd', t: 4, k: 'flag', w: [[1, 1]], b: [[1, 1]] }, { id: 'e', t: 5, k: 'flag', b: [[1, 0]] }, { id: 'f', t: 6, k: 'undo', m: 'a', a: [[1, -1]] }]);
+  assert.equal(s.notes.get(1), 'második'); assert.ok(s.rewatch.has(1) && !s.back.has(1) && !s.answers.size);
+});
+
+test('felfedezés: igaz, és nem ismétli az előző fajtáját', () => {
+  const byId = new Map(), film = (id, o = {}) => byId.set(id, { id, year: 2000, votes: 1000, genres: [], dir: [], cast: [], series: 0, ...o });
+  for (let i = 1; i <= 12; i++) film(i, i < 3 ? { cast: [7] } : {});
+  film(20, { cast: [7] }); film(21, { year: 1950 }); film(30, { series: 1 }); film(31, { series: 1 }); film(32, { series: 1 });
+  const seen = (...ids) => new Map([...Array.from({ length: 12 }, (_, i) => i + 1), ...ids].map(i => [i, SEEN]));
+  assert.deepEqual(discover([20], seen(20), byId), { k: 'cast', id: 20, n: 7, count: 3 });
+  assert.equal(discover([21], seen(21), byId).k, 'oldest'); assert.equal(discover([21], seen(21), byId, 'oldest').k, 'decade');
+  assert.equal(discover([30, 31], seen(30, 31), byId), null); assert.equal(discover([32], seen(30, 31, 32), byId).k, 'series');
+  assert.equal(discover([], seen(), byId), null);
+  assert.deepEqual([milestone(98, 105), milestone(100, 111), milestone(85, 99)], [100, 0, 0]);
 });
 
 test('visszajátszás: sorrendfüggetlen, visszavonható', () => {
