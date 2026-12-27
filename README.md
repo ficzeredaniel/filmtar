@@ -18,6 +18,8 @@ Helyben: a két értéket írd a `.dev.vars` fájlba, majd `npm start`.
 
 ## Szabályok
 
+- A gyűjtőrács csempéinek mérete jelöléskor sem változhat: minden gomb és jelzés a plakáton belül van.
+- A színvilágok az `app/style.css` elején vannak (`data-palette`), az Állás fülön választhatók, eszközönként.
 - A napló csak bővül, régi eseményt nem írunk át. A `worker/seed-events.json` az első változat válaszait tölti be.
 - A filmek melletti címke csak a kiválasztás valódi oka lehet, ezt a modell adja (`next()` → `why`).
 - A kör végi felfedezés (`app/finds.js`) csak a válaszokból levezethető, igaz állítás lehet.
