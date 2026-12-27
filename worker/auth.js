@@ -37,10 +37,10 @@ export function page(kind, status) {
   const form = kind === 'setup' ? '' : `<form method="post" action="/login"><input type="text" name="username" value="filmtar" autocomplete="username" hidden>
 <label for="p">Jelszó</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus><button>Belépés</button></form>`;
   return new Response(`<!DOCTYPE html><html lang="hu"><head><meta charset="utf-8"><title>Filmtár</title><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>:root{color-scheme:light dark}body{margin:0;min-height:100svh;display:grid;place-items:center;font:17px/1.45 system-ui,sans-serif;background:light-dark(#fff,#141114);color:light-dark(#1b1417,#f6eff1)}
-main{width:min(360px,calc(100vw - 40px))}h1{font-size:34px;margin:0 0 16px;color:light-dark(#c4122f,#ff5a6e)}label{display:block;font-weight:600;margin-bottom:6px}
-input,button{box-sizing:border-box;width:100%;min-height:50px;border-radius:10px;font:inherit}input{border:1.5px solid light-dark(#8d7d83,#7d6d73);background:none;color:inherit;padding:0 14px}
-button{margin-top:12px;border:0;background:#c4122f;color:#fff;font-weight:600}</style></head>
+<style>:root{color-scheme:dark}body{margin:0;min-height:100svh;display:grid;place-items:center;font:17px/1.45 system-ui,sans-serif;background:#0f2221;color:#f6eddc}
+main{width:min(360px,calc(100vw - 40px))}h1{font-size:38px;margin:0 0 16px}label{display:block;font-weight:600;margin-bottom:6px}
+input,button{box-sizing:border-box;width:100%;min-height:52px;border-radius:14px;font:inherit}input{border:1.5px solid #6d8a84;background:#1a3533;color:inherit;padding:0 14px}
+button{margin-top:12px;border:0;background:#ff9166;color:#2b0f04;font-weight:700}</style></head>
 <body><main><h1>Filmtár</h1>${TEXT[kind] ? `<p role="alert">${TEXT[kind]}</p>` : ''}${form}</main></body></html>`,
   { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'x-frame-options': 'DENY',
     'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" } });

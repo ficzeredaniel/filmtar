@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <title>Filmtár</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f2221">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,7 +19,6 @@
   <div id="notice" hidden></div>
   <div class="head"><h2 id="gridtitle">Melyiket láttad?</h2><label id="yearbox" hidden>Év <select id="year"></select></label></div>
   <p id="bet" hidden></p>
-  <p class="hint" id="hint">Koppintás: láttam, még egy: nem tudom. Hosszan nyomva: részletek.</p>
   <div id="grid"></div>
 </main>
 
@@ -29,15 +29,22 @@
   <div id="results" class="rows"></div>
 </main>
 
+<main id="back" hidden>
+  <h2>Visszahoznám</h2>
+  <p class="hint" id="backcount" role="status"></p>
+  <div id="kept" class="tiles"></div>
+  <section id="maybebox" hidden><h3>Ezeket „Elment”-re értékelted</h3><p class="hint">Ha valamelyikhez visszatérnél, nyomd meg rajta a szalagot.</p><div id="maybe" class="tiles"></div></section>
+</main>
+
 <main id="list" hidden>
-  <div class="head"><h2>Listám</h2><button id="towall" class="line" hidden>Plakátfal</button><button id="export" class="line" hidden>Letöltés CSV-ben</button></div>
+  <div class="head"><h2>Listám</h2><span class="tools"><button id="towall" class="line" hidden>Plakátfal</button><button id="export" class="line" hidden aria-label="Letöltés CSV-ben">CSV</button></span></div>
   <nav class="chips" id="filters" aria-label="Lista szűrése"></nav>
-  <div id="mine" class="rows"></div>
+  <div id="mine" class="tiles"></div>
 </main>
 
 <main id="stats" hidden><h2>Hol tartok?</h2><div id="figures"></div></main>
 
-<div id="action"><div id="strip" role="status" hidden></div><button id="undo" class="line" disabled>Vissza</button><button id="done" class="main">Kész, a többit nem láttam</button></div>
+<div id="action"><div id="strip" role="status"></div><button id="undo" class="line" disabled>Vissza</button><button id="done" class="main">Kész, a többit nem láttam</button></div>
 <nav id="tabs" aria-label="Fő menü"></nav>
 <dialog id="card" aria-labelledby="cardtitle"></dialog>
 <dialog id="result" aria-labelledby="resulttitle"></dialog>
