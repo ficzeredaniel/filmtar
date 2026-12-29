@@ -50,11 +50,15 @@ A `localStorage`-ot több fül is írja: a naplóhoz csak a `journal.js`-en kere
 
 A `localStorage` eszközönkénti: `events`, `pending`, `grid` (félbehagyott kör), `last`, `mode`, `year`, `tab`, `find`, `palette`.
 
+A teljes napló az Állás fülön tölthető le (`filmtar-naplo-DÁTUM.json`, `{filmtar, mentve, events}`). Személyes adat, a git nem követi.
+
 ## Állapot
 
 - Kész: valódi plakátok, gyűjtőrács indoklással, változó körök, polc, plakátfal, jegyzet, „Újranézném”, „Visszahoznám”, új felület három színvilággal (`app/style.css` eleje, `data-palette`).
-- Most: a felhasználó kiválasztja a színvilágot (a másik kettő törölhető), és csiszoljuk a dizájnt. A csempés elrendezés tetszik.
+- Színvilág: egyelőre „Esti mozi”. A választó marad, később több lehetőség kell, ezért ne töröld.
+- Célok és sorrend: `ROADMAP.md`. Elsődleges a lista felépítése; a „Javaslat” jelölésű részeket csak jóváhagyás után kezdd el.
+- A dizájnt tovább csiszoljuk. A csempés elrendezés tetszik.
 
-## Következő nagy lépés (külön kérésig ne kezdd el)
+## Későbbre: elmélyülő mód (külön kérésig ne kezdd el)
 
 Elmélyülő mód a „Visszahoznám” filmekhez. Előbb kérdez, utána mutat: felidézés, kapaszkodó, történet, mélyebbre, saját gondolat, újranézés. Bárhol meg lehet állni, írni sehol nem kötelező. Valódi képkockák, nem rajzok. A cél, hogy a filmekből több maradjon meg, nem egy lexikon. Később: ízléselemzés és ajánló.
