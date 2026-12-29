@@ -556,10 +556,13 @@ $('towall').onclick = () => wall(Math.floor((seenIds().length - 1) / WALL));
 $('export').onclick = () => {
   const cell = v => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`, word = { 1: 'láttam', 0: 'nem láttam', 2: 'nem tudom' };
   const lines = [['imdb', 'magyar_cim', 'angol_cim', 'eredeti_cim', 'ev', 'valasz', 'ertekeles', 'ujraneznem', 'visszahoznam', 'jegyzet'], ...[...new Set([...S.answers.keys(), ...S.rewatch, ...S.back, ...S.notes.keys()])].filter(id => model.byId.has(id)).map(id => [id, S.answers.get(id)]).map(([id, a]) => { const f = model.byId.get(id); return ['tt' + String(id).padStart(7, '0'), f.hu, f.en || f.hu, f.orig || f.en || f.hu, f.year, word[a], FACE[S.ratings.get(id)]?.[0] || '', S.rewatch.has(id) ? 'igen' : '', S.back.has(id) ? 'igen' : '', S.notes.get(id)]; })];
-  const url = URL.createObjectURL(new Blob(['\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
-  el('a', { href: url, download: 'filmtar.csv' }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  save('filmtar.csv', 'text/csv', '\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n'));
 };
+function save(name, type, text) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 /* ---- színvilág: eszközönként választható ---- */
 function palette(k) {
@@ -573,6 +576,21 @@ function palettes() {
       el('span', { className: 'swatch', 'data-palette': k }, el('i'), el('i'), el('i')), t);
     return b;
   })));
+}
+
+/* ---- biztonsági mentés: a szerver teljes naplója, és ami csak ezen az eszközön van meg ---- */
+function backup() {
+  const said = el('p', { className: 'hint', role: 'status' }, 'Minden válaszod, értékelésed és jegyzeted egy fájlban, időrendben.');
+  const b = el('button', { className: 'line', type: 'button' }, 'Teljes napló letöltése');
+  b.onclick = async () => {
+    b.disabled = true;
+    let whole = true;
+    try { if (journal.merge((await api('events?after=0')).events)) refresh(); } catch (e) { whole = false; failed(e); }
+    save(`filmtar-naplo-${new Date().toLocaleDateString('sv-SE')}.json`, 'application/json', journal.dump());
+    said.textContent = whole ? `A letöltött naplóban ${fmt(events.length)} esemény van.` : `A szervert nem értem el, ezért csak az ezen az eszközön meglévő ${fmt(events.length)} esemény került a fájlba.`;
+    b.disabled = false; header();
+  };
+  return el('section', {}, el('h3', {}, 'Biztonsági mentés'), said, b);
 }
 
 /* ---- állás ---- */
@@ -601,6 +619,7 @@ function stats() {
     bars('Műfajok', tally(f => f.genres).slice(0, 10).map(([g, n]) => [GENRE[genres[g]] || genres[g], n])),
     bars('Rendezők, legalább 3 látott filmmel', tally(f => f.dir, 3).slice(0, 10).map(([i, n]) => [names[i], n])),
     bars('Színészek, legalább 3 látott filmmel', tally(f => f.cast, 3).slice(0, 10).map(([i, n]) => [names[i], n]))].filter(Boolean),
+  backup(),
   ...(POSTER_ERROR[posterError] ? [el('p', { role: 'alert' }, POSTER_ERROR[posterError])] : []),
   el('p', { className: 'hint' }, 'Information courtesy of IMDb (https://www.imdb.com). Used with permission.'),
   el('p', { className: 'hint' }, 'Plakátok és leírások: ', el('a', { href: 'https://www.themoviedb.org', target: '_blank', rel: 'noopener' }, 'TMDB'), '. This product uses the TMDB API but is not endorsed or certified by TMDB.'));

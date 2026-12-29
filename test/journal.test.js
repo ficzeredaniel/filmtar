@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createJournal } from '../app/journal.js';
+import { validEvent } from '../worker/events.js';
 
 /** Közös tárhely, mint két fülnél a localStorage. */
 function shared() {
@@ -47,4 +48,14 @@ test('a szerverről hiányzó esemény újra sorba kerül, az időrend megmarad'
   j.requeue([{ id: 'regi' }]);
   assert.deepEqual(texts(j.events), ['régi', 'helyi']);
   assert.deepEqual(store.get('pending'), [j.events[1].id]);
+});
+
+test('mentés: érvényes JSON, időrendben, a másik fül eseményével együtt', () => {
+  const store = shared(), a = createJournal(store), b = createJournal(store);
+  b.add(note('B "idézet"\núj sor')); a.add(note('A'));
+  a.merge([{ id: 'regi', t: 1, ...note('régi') }]);
+  const file = JSON.parse(a.dump());
+  assert.deepEqual(texts(file.events), ['régi', 'B "idézet"\núj sor', 'A']);
+  assert.ok(file.events.every(validEvent));
+  assert.deepEqual(JSON.parse(createJournal(shared()).dump()).events, []);
 });

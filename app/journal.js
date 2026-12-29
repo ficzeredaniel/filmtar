@@ -47,5 +47,8 @@ export function createJournal(store) {
     queue(events.filter(e => !there.has(e.id)).map(e => e.id));
   }
 
-  return { events, add, merge, send, requeue };
+  /** A teljes napló fájlba: időrendben, soronként egy esemény. */
+  const dump = (now = new Date()) => `{"filmtar":1,"mentve":"${now.toISOString()}","events":[\n${[...events].sort(order).map(e => JSON.stringify(e)).join(',\n')}\n]}\n`;
+
+  return { events, add, merge, send, requeue, dump };
 }
