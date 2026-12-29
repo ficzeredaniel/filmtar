@@ -5,7 +5,8 @@ Saját használatú, egyfelhasználós webapp: az összes valaha látott film ö
 ## Hogyan dolgozzunk
 
 - Magyarul válaszolj, és kritikusan: ne csak helyeselj.
-- Külön ágon dolgozz. A `main`-be olvasztás automatikusan élesít: https://filmtar-app.ficee12.workers.dev
+- Helyben fejlesztünk, a `fejlesztes` ágon. Élesíteni csak nagyobb mérföldkőnél, a felhasználó kifejezett kérésére: a `main`-be olvasztás automatikusan élesít (https://filmtar-app.ficee12.workers.dev).
+- A felhasználó az éles oldalon gyűjt. A helyben adott válaszok nem kerülnek át oda.
 
 ## Sérthetetlen szabályok
 
@@ -14,7 +15,7 @@ Saját használatú, egyfelhasználós webapp: az összes valaha látott film ö
 - TMDB-adatot 5,5 hónapnál tovább nem tárolunk (sem a szerveren, sem a böngészőben).
 - `app/data/` IMDb-adat, csak személyes, nem kereskedelmi használatra. A repó maradjon privát.
 - A gyűjtőrács csempéinek mérete jelöléskor sem változhat.
-- A filmek melletti indoklás csak a kiválasztás valódi oka lehet (`next()` → `why`); a kör végi felfedezés (`app/finds.js`) csak a válaszokból levezethető, igaz állítás.
+- A filmek melletti indoklás csak a kiválasztás valódi oka lehet (`next()` → `why`); a kör végi felfedezés (`app/finds.js`, `app/recap.js`) csak a válaszokból levezethető, igaz állítás.
 - Titok (`APP_PASSWORD`, `TMDB_TOKEN`) csak `.dev.vars`-ban (git nem követi) és a Cloudflare titkai között lehet.
 
 ## Parancsok
@@ -38,6 +39,7 @@ A helyi tár (`.wrangler/`) külön van az élestől: helyben csak a `worker/see
 | `app/journal.js` | a napló a böngészőben: több fül egyesítése, küldési sor |
 | `app/model.js` | logisztikus regresszió, rácsválogatás, és a `replay()`, amely a naplóból felépíti az állapotot |
 | `app/finds.js` | kör végi felfedezés, százas mérföldkövek |
+| `app/recap.js` | összegző minden 5. kör végén; amit a kör célzottan kérdezett, arról nem állít semmit |
 | `pipeline/build_catalog.py` | katalógus az IMDb adatfájljaiból → `app/data/` |
 
 ## Adatfolyam
@@ -48,7 +50,7 @@ Eseményfajták (`k`): `grid`, `undo`, `set`, `type`, `rate`, `found`, `note`, `
 
 A `localStorage`-ot több fül is írja: a naplóhoz csak a `journal.js`-en keresztül nyúlj. TMDB-adat (képútvonal, leírás) nem kerülhet bele.
 
-A `localStorage` eszközönkénti: `events`, `pending`, `grid` (félbehagyott kör), `last`, `mode`, `year`, `tab`, `find`, `palette`.
+A `localStorage` eszközönkénti: `events`, `pending`, `grid` (félbehagyott kör), `last`, `mode`, `year`, `tab`, `find`, `later` (elcsúsztatott összegző), `palette`.
 
 A teljes napló az Állás fülön tölthető le (`filmtar-naplo-DÁTUM.json`, `{filmtar, mentve, events}`). Személyes adat, a git nem követi.
 

@@ -1,6 +1,7 @@
-import { createModel, parseFilms, replay, band, guess, appWins, record, GRID, CALIBRATION, SEEN, NOT, DUNNO } from './model.js';
-import { discover, milestone } from './finds.js';
+import { createModel, parseFilms, replay, band, guess, record, GRID, CALIBRATION, SEEN, NOT, DUNNO } from './model.js';
+import { discover, milestone, surprises } from './finds.js';
 import { createJournal } from './journal.js';
+import { recap, EVERY } from './recap.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -59,7 +60,6 @@ const other = f => [...new Set([f.hu ? f.en : '', f.orig])].filter(Boolean);
 const bare = t => t.replace(/\.$/, ''); // mondat végére: „Kill Bill 2.” után ne legyen két pont
 const list3 = ids => bare(ids.map(i => title(model.byId.get(i))).join(', '));
 const pct = p => Math.round(p * 100) + '%';
-const ET = ['egyet sem', '1-et', '2-t', '3-at', '4-et', '5-öt', '6-ot', '7-et', '8-at', '9-et', '10-et', '11-et', '12-t'];
 const decadeName = d => `${d}-${[20, 30, 60, 80].includes(d % 100) ? 'as' : 'es'} évek`;
 const span = w => (w.from === null ? `${w.to} előtt` : w.to === null ? `${w.from} óta` : `${w.from}–${w.to - 1}`);
 // Miért látod: [rövid címke, teljes mondat]. Az okot a modell adja, itt csak szöveggé válik.
@@ -164,11 +164,11 @@ function refit() { if (!fitted) { model.fit(S.answers, S.held, S.typed); fitted 
 function newGrid(kind = roundKind()) {
   refit();
   let g = model.next({ ...S, mode: kind, year });
-  if (mode === 'auto' && kind !== 'auto' && g.films.length < QUIZ) g = model.next({ ...S, mode: 'auto', year });
+  if (mode === 'auto' && kind !== 'auto' && !kind.startsWith('recap:') && g.films.length < QUIZ) g = model.next({ ...S, mode: 'auto', year });
   if (g.found.length) log({ k: 'found', f: g.found });
   grid = g; marks = {}; picked = null; keepGrid();
 }
-const roundKind = () => (mode === 'auto' && S.asked >= CALIBRATION ? ROTATION[S.hits.length % ROTATION.length] : mode);
+const roundKind = () => (mode === 'auto' && S.asked >= CALIBRATION ? ROTATION[S.hits.filter(h => !h[0].startsWith('recap:')).length % ROTATION.length] : mode);
 /** Még megválaszolható a rácsban: nincs rá válasz, vagy épp a korábbi üresen hagyás miatt jött vissza. */
 const isOpen = (id, w = grid?.why?.[id]) => !S.answers.has(id) || (w?.k === 'again' && S.answers.get(id) === NOT);
 const keepGrid = () => store.set('grid', grid && { ids: grid.films.map(f => f.id), title: grid.title, phase: grid.phase, kind: grid.kind, quiz: grid.quiz, why: grid.why, p: grid.p, marks });
@@ -307,28 +307,30 @@ $('undo').onclick = () => {
   render(); scrollTo(0, 0);
 };
 
-/** A kör vége: ki nyert, mi lepte meg az appot, és mennyire ismer már. */
+/** A kör vége: mi került a polcra, és mi lepte meg az appot. A tipp csak apró betűvel. */
 function result(tip, g, a, before) {
-  const d = $('result'), seen = a.filter(x => x[1] === SEEN).length, app = appWins(tip, seen), rec = record(S.hits);
-  // A legnagyobb tévedés: láttad, pedig nem hitte, vagy fordítva. A „nem tudom” nem számít.
-  const [miss] = a.filter(x => x[1] !== DUNNO).map(([id, v]) => [v === SEEN ? 1 - g.p[id] : g.p[id], id, v]).sort((x, y) => y[0] - x[0]);
+  const d = $('result'), seen = a.filter(x => x[1] === SEEN).length;
   const fresh = a.filter(x => x[1] === SEEN).map(x => x[0]), full = milestone(before, seenIds().length);
-  const find = discover(fresh, S.answers, model.byId, store.get('find', ''));
+  // Minden ötödik körben összegző; ha épp megtelt egy százas, egy körrel később.
+  const due = S.hits.length % EVERY === 0 || store.get('later', false);
+  const sum = due && !full ? recap(events, model.byId, S.answers, S.held) : null;
+  if (due) store.set('later', !!full);
+  const find = sum ? null : discover(fresh, S.answers, model.byId, store.get('find', ''));
   if (find) store.set('find', find.k);
-  if (tip === null && !fresh.length && !g.quiz) return;
+  const odd = sum ? [] : surprises(a, g.p, S.answers, S.ratings, model.byId);
+  if (tip === null && !fresh.length && !g.quiz && !sum) return;
   const known = g.quiz?.items.filter(x => x.pick === x.id).length;
-  const box = (n, t, won) => el('div', { className: won ? 'won' : '' }, el('span', { className: 'big' }, String(n)), t);
   d.replaceChildren(
-    el('h2', { id: 'resulttitle' }, full ? `Megvan a ${full}. filmed!` : g.quiz ? `${g.quiz.items.length} képből ${known || 'egy'} filmet ${known ? '' : 'sem '}ismertél fel.` : tip === null ? 'A kör vége' : tip === seen ? 'Pontosan eltaláltam!' : app ? 'Ezt én nyertem.' : 'Kifogtál rajtam!'),
-    ...(tip === null ? [] : [el('div', { className: 'duel' }, box(tip, 'ennyit tippeltem', app), box(seen, 'ennyit láttál', !app))]),
-    ...(fresh.length ? [el('div', { className: 'shelf', role: 'group', 'aria-label': 'Új filmek a polcodon' }, ...fresh.map((id, i) => {
+    el('h2', { id: 'resulttitle' }, full ? `Megvan a ${full}. filmed!` : g.quiz ? `${g.quiz.items.length} képből ${known || 'egy'} filmet ${known ? '' : 'sem '}ismertél fel.` : odd.length ? 'Megleptél' : 'A kör vége'),
+    ...(fresh.length ? [el('div', { className: sum ? 'shelf small' : 'shelf', role: 'group', 'aria-label': 'Új filmek a polcodon' }, ...fresh.map((id, i) => {
       const f = model.byId.get(id), b = el('button', { type: 'button', 'aria-label': title(f) + ' lapja', style: `animation-delay:${i * 70}ms`, onclick: () => card(f) }, thumb(f));
       return b;
     })), el('p', { className: 'hint' }, `${fresh.length} új film a polcodon, összesen ${fmt(seenIds().length)}.`)] : []),
     ...(find ? [el('p', { className: 'find' }, ...FIND[find.k](find, model.byId.get(find.id)))] : []),
     ...(full ? [el('button', { className: 'line close', type: 'button', style: 'margin-bottom:14px', onclick: () => wall(full / WALL - 1) }, 'Megnézem a plakátfalat')] : []),
-    ...(tip !== null && miss && miss[0] > 0.5 ? [el('p', {}, miss[2] === SEEN ? 'Erre nem számítottam: láttad ezt: ' : 'Ebben biztosabb voltam: nem láttad ezt: ', el('b', {}, bare(title(model.byId.get(miss[1])))), `. ${pct(g.p[miss[1]])} esélyt adtam rá, hogy láttad.`)] : []),
-    ...(tip === null ? [] : [el('p', { className: 'hint' }, recordText(rec))]),
+    ...(sum ? [recapBox(sum)] : []),
+    ...odd.map(surprise),
+    ...(tip === null ? [] : [el('p', { className: 'bettip' }, `Tippem ${tip} volt, ${seen} lett.`)]),
     el('button', { className: 'main', type: 'button', onclick: () => d.close() }, 'Következő kör'));
   d.showModal();
 }
@@ -341,6 +343,37 @@ const FIND = {
   decade: (d, f) => [`Az első filmed ${d.decade < 2000 ? 'az' : 'a'} ${decadeName(d.decade)}ből: `, el('b', {}, bare(title(f))), '.'],
   rare: (d, f) => ['Ez lett a polcod legkevésbé ismert filmje: ', el('b', {}, title(f)), `, ${fmt(f.votes)} értékeléssel az IMDb-n.`],
   genre: d => [`Már ${d.count} filmed van ebből a műfajból: `, el('b', {}, GENRE[genres[d.n]] || genres[d.n]), '.'],
+};
+/** Egy meglepetés: mit hittem, és miért; a tényeket a finds.js adja. */
+function surprise(x) {
+  const f = model.byId.get(x.id), why = x.why.map(w => REASON[w.k](w)).join(' ');
+  const lead = x.hit ? 'Ó, pedig azt hittem, ezt láttad: ' : x.p <= 0.15 ? 'Hűha, azt hittem, ezt szinte biztosan nem ismered: ' : 'Hűha, azt hittem, ezt nem ismered: ';
+  return el('div', { className: 'odd' }, el('p', {}, lead, el('b', {}, bare(title(f))), '.'),
+    el('p', { className: 'hint' }, why || (x.hit ? 'Több apró jel szólt mellette.' : 'Kevés jel szólt mellette.'), x.liked ? ` Lehet, hogy tetszene: ${list3([x.liked])} tetszett.` : ''));
+}
+const REASON = {
+  series: w => `A sorozatból láttad: ${list3(w.ids)}.`,
+  dir: w => `${names[w.n]} rendezte, tőle ${w.count} filmet láttál.`,
+  cast: w => `${names[w.n]} játszik benne, vele ${w.count} filmet láttál.`,
+  top: () => 'A katalógus 500 legtöbbet értékelt filmje közé tartozik.',
+  few: w => `Kevesen értékelték az IMDb-n (${fmt(w.votes)}).`,
+  otherparts: () => 'A sorozat eddig kérdezett részeit nem láttad.',
+  decade: w => `${w.n === 1950 ? 'Az' : 'A'} ${decadeName(w.n)}ből ${w.asked} filmet kérdeztem eddig, ebből ${w.seen} volt meg.`,
+  genre: w => `Ebben a műfajban (${GENRE[genres[w.n]] || genres[w.n]}) ${w.asked} filmet kérdeztem eddig, ebből ${w.seen} volt meg.`,
+};
+/** Az utolsó öt kör összegzője; a tényeket a recap.js adja. */
+function recapBox(sum) {
+  const text = sum.facts.map(x => el('p', {}, ...RECAP[x.k](x, model.byId.get(x.id))));
+  const ask = sum.ask === null ? [] : [el('button', { className: 'line close', type: 'button', onclick: () => { newGrid('recap:p' + sum.ask); $('result').close(); render(); scrollTo(0, 0); } }, 'Kérdezz még: ' + names[sum.ask])];
+  return el('section', { className: 'recap' }, el('h3', {}, `Az utolsó ${EVERY} kör`), el('p', {}, `${sum.count} film került a polcodra.`), ...text, ...ask);
+}
+const RECAP = {
+  series: d => ['Teljes lett egy sorozat: ', el('b', {}, list3(d.parts)), '.'],
+  genre: (d, f) => ['Először került a polcodra ilyen műfaj: ', el('b', {}, GENRE[genres[d.n]] || genres[d.n]), `. A film: ${bare(title(f))}.`],
+  person: d => [el('b', {}, names[d.n]), d.role === 'dir' ? `: ${d.count} új filmet rendezett a polcodon.` : d.role === 'cast' ? `: ${d.count} új filmedben szerepel.` : `: ${d.count} új filmedben dolgozott.`, d.open ? ` A katalógusban még ${d.open} filmjéről nem kérdeztelek.` : ''],
+  era: d => [`A vegyes és képes körökben ${d.year} előtti: `, el('b', {}, `${d.count} film (${pct(d.share)})`), `. A teljes listádon ez ${pct(d.whole)}.`],
+  oldest: (d, f) => ['A legrégebbi közülük: ', el('b', {}, title(f)), ` (${f.year}).`],
+  rare: (d, f) => ['A legkevésbé ismert közülük: ', el('b', {}, title(f)), `, ${fmt(f.votes)} értékelés az IMDb-n.`],
 };
 /** Plakátfal: százas falak a látott filmekből, abban a sorrendben, ahogy felvetted őket. */
 function wall(page) {
@@ -407,7 +440,7 @@ function quiz() {
       ...(mode === 'auto' ? [el('button', { className: 'skip', type: 'button', onclick: () => { newGrid('auto'); render(); } }, 'Inkább rácsot kérek')] : []),
     ]));
 }
-const recordText = r => (r.n < 2 ? 'Néhány kör múlva az is látszik, mennyire ismerlek már.' : `Az utolsó ${r.n} körből ${r.wins} az enyém, ${r.n - r.wins} a tiéd. Átlagosan ${r.miss.toLocaleString('hu-HU', { maximumFractionDigits: 1 })} filmmel tévedek.`);
+const recordText = r => `Az utolsó ${r.n} tippelt körben átlagosan ${r.miss.toLocaleString('hu-HU', { maximumFractionDigits: 1 })} filmmel tévedtem.`;
 $('result').addEventListener('click', e => { if (e.target === $('result')) $('result').close(); });
 
 function notice() {
@@ -428,7 +461,7 @@ function explore() {
   const pic = grid.phase === 'picture', tip = pic ? null : guess(grid.films, grid.p);
   $('action').hidden = pic; document.body.classList.toggle('docked', !pic); $('grid').className = '';
   $('bet').hidden = tip === null;
-  if (tip !== null) $('bet').replaceChildren('Szerintem ezek közül ', el('b', {}, ET[tip]), ' láttál. Ha legfeljebb eggyel tévedek, én nyerek.');
+  if (tip !== null) $('bet').textContent = `Tippem: ${tip} látott film.`;
   const calib = grid.phase === 'calibration';
   $('gridtitle').textContent = pic ? 'Melyik film ez?' : themeTitle(grid.kind) || (grid.kind === 'series' ? 'Befejezetlen sorozatok' : '') || (grid.title !== null && grid.title !== undefined ? names[grid.title] + ' filmjei' : calib ? `Ismerkedés, ${Math.floor(S.asked / GRID) + 1}. rács a 8-ból` : 'Melyiket láttad?');
   if (pic) { picked = null; strip(); doneLabel(); return quiz(); }
@@ -611,7 +644,7 @@ function stats() {
     notes.push(`Ellenőrző lista: az eltett ${S.held.size} filmből ${k} filmhez jutottam el magamtól. Ez alapján a lefedettség ${Math.round(a * 100)}–${Math.round(b * 100)}% között lehet.`);
   }
   const rec = record(S.hits);
-  if (rec.n) notes.push('Fogadás: ' + recordText(rec));
+  if (rec.n) notes.push('Tippjeim: ' + recordText(rec));
   const bars = (head, pairs) => { const top = Math.max(1, ...pairs.map(p => p[1])); return pairs.length ? el('section', {}, el('h3', {}, head), ...pairs.map(([t, n]) => el('div', { className: 'bar' }, el('span', {}, t), el('i', { style: `width:${n / top * 100}%` }), el('span', {}, fmt(n))))) : null; };
   const tally = (get, min = 1) => { const m = new Map(); seen.forEach(f => get(f).forEach(k => m.set(k, (m.get(k) || 0) + 1))); return [...m].filter(x => x[1] >= min).sort((a, b) => b[1] - a[1]); };
   box.replaceChildren(figs, palettes(), ...notes.map(t => el('p', {}, t)), ...[

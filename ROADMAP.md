@@ -6,16 +6,11 @@ Frissítve: 2026-12-29. A sorrend a felhasználóé; a „Javaslat” jelölés�
 
 Minden valaha látott film kerüljön be, minél kevesebb koppintással.
 
-**Kész:** 12-es rácsok indoklással, többféle kör, keresés, értékelés, jegyzet, „Újranézném”, „Visszahoznám”, polc, plakátfal, CSV, alapstatisztikák, fogadás a körökre.
+**Kész:** 12-es rácsok indoklással, többféle kör, keresés, értékelés, jegyzet, „Újranézném”, „Visszahoznám”, polc, plakátfal, CSV, alapstatisztikák, az app tippje a körökre (apró sorban), meglepetések a kör végén.
 
-**Javaslat, ebben a sorrendben:**
+**Állás:** a teljes napló letöltése kész (Állás fül; visszatöltő még nincs). Külső import nem cél. Katalóguson kívüli film felvétele későbbre maradt. A 12-es rács marad, és sok ismert film legyen benne.
 
-1. **A teljes napló letöltése.** Megírva, az Állás fülön. Mentés, és ezzel mérhető a valódi válaszokon a rács. Visszatöltő még nincs.
-2. **A rács módszertana** (lásd lent).
-3. **Katalóguson kívüli film felvétele**, és a katalógus rendszeres frissítése. Most 15 223 film van benne, sorozatok és rövidfilmek nélkül.
-4. **Játékosság a lista szolgálatában** (lásd lent).
-
-A dizájn csiszolása ezekkel párhuzamosan megy. Színvilág: egyelőre Esti mozi, később több választható.
+A dizájn csiszolása ezzel párhuzamosan megy. Színvilág: egyelőre Esti mozi, később több választható.
 
 ### A rács ma
 
@@ -28,29 +23,17 @@ A dizájn csiszolása ezekkel párhuzamosan megy. Színvilág: egyelőre Esti mo
 
 **Gyengéi:** nem tudja, mely filmeket szokták ugyanazok az emberek látni; a hátralévő filmek becslése ismert filmekből következtet az ismeretlenekre (a kezdő adatokon kb. 4400, valószínűleg jócskán túlbecsül).
 
-### Javasolt módszertan: szálak (jóváhagyásra vár)
+### Módszertan: nyitott
 
-Felhasználói döntés: ne legyen fekete doboz, a szabály legyen végigkövethető. Az együttnézési adat (MovieLens) egyelőre elvetve.
+A keresés feladatleírása: `docs/modszer-prompt.md`. A külső válaszok a `docs/valaszok/` mappába kerülnek, kiértékelés előtt egyik irány sincs eldöntve. Követelmény: ne legyen fekete doboz. A logisztikus regresszió maradhat vagy hangolható.
 
-- **Szál:** összetartozó filmek ismertség szerinti sora. Három fajta: sorozat, ember (rendező vagy szereplő), mező (műfaj × évtized).
-- **Nyitás:** sorozat 1, ember 3 látott film után; a mezők kezdettől nyitva.
-- **Sorrend:** (látott + 1) / (kérdezett + 2), a legmagasabb arányú szál következik.
-- **Pihenés:** ha egy szál utolsó 5 kérdéséből legfeljebb 1 látott volt. Új látott film újranyitja. Ha minden szál pihen, a lista nagyjából kész.
-- **Rács:** 4 sorozatból, 3 embertől, 4 mezőből, 1 a legkevésbé kérdezett mezőből. Üres hely mezőből telik fel.
-- **Ellenőrzés:** élesben felváltva fut a régi és az új rács, és a rácsonkénti látott filmek számát hasonlítjuk össze.
+Mérés a 2026-12-29-i naplón (jó sorrend, 50% a találgatás): mai modell 82%, csak népszerűség 83%, szálak (látott/kérdezett arány) 64%, szálak népszerűségi levonással 74%. A napló torz: a filmeket a mai modell választotta.
 
-A számok kiinduló értékek. Többlépéses gráfbejárás nem kell: a kezdő válaszok 78 látott filmjéből 2 lépésben a katalógus 78%-a elérhető, így a távolság alig szűr.
+### Játékosság: ötletek, még nincs döntés
 
-Mérés a kezdő 103 válaszon (sorrend, 50% a találgatás): mai modell 78%, népszerűség 74%, egyszerű kézi pontozás 69%, véletlen séta a gráfon 64%. Kevés adat, a mai és a kézi közti különbség lehet véletlen.
+**Kész (helyben):** 5 körönként összegző két ténnyel, gombbal egy alkotó további filmjeihez.
 
-### Javasolt játékosság
-
-- **Térkép:** évtized × műfaj mezők, amelyek a feltárás arányában színeződnek.
-- **Szintek a modellnek:** területenként mutatja, mennyire ismer már; a cél, hogy megtanítsd.
-- **Vadászat:** rövid, célzott kör, például „találj öt filmet a 90-es évekből”.
-- **Fordított fogadás:** te tippeled meg, hányat láttál, mielőtt a rácsot megnéznéd.
-
-Elv: soha ne a „láttam” száma érjen pontot, mert az hamis jelölésre csábít. A „nem láttam” ugyanannyit ér.
+Ötletek: album mint mellékmód, amit az app néha felajánl; gyors „melyiket néznéd meg újra?” az összegzőnél. Most a fő felfedezés csiszolása az első. Elv: jutalom ne a „láttam” számáért járjon.
 
 ## 2. Később
 

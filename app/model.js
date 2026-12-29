@@ -235,6 +235,11 @@ export function createModel(films, genreCount, random = Math.random) {
       return result(take(candidates(has).map(c => c[1]), GRID), who, mode,
         f => ({ k: f.dir.includes(who) ? 'dir' : 'cast', n: who, seen: examples(f, answers, new Set(), has) }));
     }
+    if (mode.startsWith('recap:p')) { // az összegzőből kért rács egy emberről
+      const who = +mode.slice(7), has = f => f.dir.includes(who) || f.cast.includes(who);
+      return result(take(candidates(has).map(c => c[1]), GRID), who, mode,
+        f => ({ k: f.dir.includes(who) ? 'dir' : 'cast', n: who, seen: examples(f, answers, new Set(), has) }));
+    }
     if (mode === 'theme') {
       const theme = pickTheme(candidates(open), answers, new Set(hits.map(h => h[0]).filter(m => m.startsWith('theme:')).slice(-10)));
       if (!theme) return result([], null, mode);
