@@ -11,6 +11,8 @@ const PORT = 8791, BASE = `http://localhost:${PORT}`, PASS = 'teszt-jelszo-1234'
 let child, stub, calls = [], cookie;
 
 function start(vars) {
+  // Minden titkot itt adunk meg, különben a helyi .dev.vars értéke érvényesülne, és a valódi TMDB-t hívnánk.
+  vars = { TMDB_TOKEN: '', TMDB_API: 'http://localhost:8792', ...vars };
   const args = ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', String(PORT), '--persist-to', dir, '--show-interactive-dev-session=false', ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])];
   child = spawn(process.execPath, args, { stdio: 'pipe', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let out = '';
@@ -33,7 +35,7 @@ before(async () => {
     s.end(JSON.stringify({ movie_results: hit ? [{ poster_path: '/remeny.jpg', backdrop_path: '/kocka.jpg', overview: ' Egy bankár börtönbe kerül. ' }] : [] }));
   });
   await new Promise(ok => stub.listen(8792, ok));
-  await start({ APP_PASSWORD: PASS, TMDB_TOKEN: 'hosszu.token', TMDB_API: 'http://localhost:8792' });
+  await start({ APP_PASSWORD: PASS, TMDB_TOKEN: 'hosszu.token' });
 });
 after(async () => { await stop(); stub.close(); rmSync(dir, { recursive: true, force: true }); });
 

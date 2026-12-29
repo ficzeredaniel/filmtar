@@ -1,5 +1,6 @@
 import { createModel, parseFilms, replay, band, guess, appWins, record, GRID, CALIBRATION, SEEN, NOT, DUNNO } from './model.js';
 import { discover, milestone } from './finds.js';
+import { createJournal } from './journal.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -47,9 +48,10 @@ const QUIZ = 6, QUIZ_MIN = 4, NOTE_MAX = 4000, WALL = 100;
 const FILTERS = [['seen', 'Láttam'], ['unrated', 'Értékelésre vár'], ['dunno', 'Nem tudom'], ['liked', 'Tetszett'], ['rewatch', 'Újranézném'], ['notes', 'Jegyzet']];
 const FACE = { 1: ['Nem tetszett', 'M8 16.5c1-1.6 2.4-2.3 4-2.3s3 .7 4 2.3'], 2: ['Elment', 'M8.3 15.3h7.4'], 3: ['Tetszett', 'M7.8 14c1 1.8 2.4 2.7 4.2 2.7s3.2-.9 4.2-2.7'] };
 
-let films, names, genres, model, S, events = store.get('events', []);
+const journal = createJournal(store), { events } = journal;
+let films, names, genres, model, S;
 let grid = null, marks = {}, picked = null, mode = store.get('mode', 'auto'), year = store.get('year', 2008), tab = 'explore', filter = 'seen', shown = 60;
-let saveState = 'waiting', fitted = false, last = 0;
+let saveState = 'waiting', fitted = false;
 
 const title = f => f.hu || f.en;
 const look = f => LOOK.find(l => !l[0] || f.genres.some(g => genres[g] === l[0]));
@@ -86,48 +88,34 @@ async function api(path, body) {
   return r.json();
 }
 const failed = e => { saveState = e.status === 401 ? 'login' : 'waiting'; };
+const refresh = () => { S = replay(events); fitted = false; };
 function log(e) {
-  last = Math.max(Date.now(), last + 1);
-  e.t = last; e.id = last.toString(36) + '-' + Math.random().toString(36).slice(2, 7);
-  events.push(e);
-  store.set('events', events);
-  store.set('pending', [...store.get('pending', []), e.id]);
-  S = replay(events); fitted = false;
+  journal.add(e);
+  refresh();
   push();
 }
 let pushing = false, seq = 0;
 async function push() {
   if (pushing) return;
   pushing = true;
+  const known = events.length;
   try {
-    for (let ids; (ids = store.get('pending', []).slice(0, 50)).length;) {
-      const wanted = new Set(ids), all = events.filter(e => wanted.has(e.id));
-      let size = 0; // a szerver egy kérésben 200 000 karaktert fogad, a hosszú jegyzetek ezért több részletben mennek
-      const batch = all.filter((e, i) => (size += JSON.stringify(e).length) < 150_000 || !i);
-      const sent = new Set([...batch.map(e => e.id), ...ids.filter(x => !all.some(e => e.id === x))]);
-      if (batch.length) await api('events', { events: batch });
-      store.set('pending', store.get('pending', []).filter(x => !sent.has(x)));
-    }
+    await journal.send(batch => api('events', { events: batch }));
     saveState = 'synced';
   } catch (e) { failed(e); }
+  if (events.length !== known) refresh(); // közben egy másik fül is írt
   pushing = false; header();
 }
 async function pull() {
   try {
-    const first = !seq, got = await api('events?after=' + seq), have = new Set(events.map(e => e.id));
-    const fresh = got.events.filter(e => !have.has(e.id));
+    const first = !seq, got = await api('events?after=' + seq);
     seq = got.seq;
-    if (fresh.length) {
-      events.push(...fresh); store.set('events', events);
-      S = replay(events); fitted = false; last = Math.max(last, ...events.map(e => e.t));
+    if (journal.merge(got.events)) {
+      refresh();
       if (!Object.keys(marks).length) grid = null;
       render();
     }
-    if (first) { // a teljes naplóból látszik, ha valami csak ezen az eszközön van meg
-      const all = new Set(got.events.map(e => e.id)), pend = new Set(store.get('pending', []));
-      events.forEach(e => { if (!all.has(e.id)) pend.add(e.id); });
-      store.set('pending', [...pend]);
-    }
+    if (first) journal.requeue(got.events);
   } catch (e) { failed(e); header(); return; }
   await push();
 }
@@ -186,6 +174,7 @@ const isOpen = (id, w = grid?.why?.[id]) => !S.answers.has(id) || (w?.k === 'aga
 const keepGrid = () => store.set('grid', grid && { ids: grid.films.map(f => f.id), title: grid.title, phase: grid.phase, kind: grid.kind, quiz: grid.quiz, why: grid.why, p: grid.p, marks });
 function restoreGrid() {
   const g = store.get('grid', null);
+  if (g?.quiz?.items.some(x => 'still' in x)) { g.quiz.items.forEach(x => delete x.still); store.set('grid', g); } // régi mentés: TMDB-adat ne maradjon tárolva
   if (!g || !g.ids?.length || g.ids.some(i => !model.byId.has(i) || !isOpen(i, g.why?.[i]))) return;
   grid = { films: g.ids.map(i => model.byId.get(i)), title: g.title, phase: g.phase, kind: g.kind, quiz: g.quiz, why: g.why, p: g.p }; marks = g.marks || {};
 }
@@ -378,7 +367,13 @@ async function loadQuiz(g) {
   if (grid !== g) return; // közben másik kört választott
   const list = shuffle(g.films.filter(f => stills.get(f.id))).slice(0, QUIZ);
   if (list.length < QUIZ_MIN) { if (mode === 'picture') g.nopics = true; else newGrid('auto'); }
-  else { g.films = list; g.quiz = { i: 0, items: list.map(f => ({ id: f.id, still: stills.get(f.id), opts: shuffle([f.id, ...decoys(f)]), pick: null })) }; keepGrid(); }
+  else { g.films = list; g.quiz = { i: 0, items: list.map(f => ({ id: f.id, opts: shuffle([f.id, ...decoys(f)]), pick: null })) }; keepGrid(); }
+  if (tab === 'explore') explore();
+}
+async function reloadStills(g) {
+  try { await fetchInfo(g.quiz.items.map(x => x.id)); } catch (e) { failed(e); header(); }
+  if (grid !== g) return;
+  if (stills.get(g.quiz.items[g.quiz.i].id)) g.loading = false; else g.nopics = true;
   if (tab === 'explore') explore();
 }
 function quiz() {
@@ -386,7 +381,12 @@ function quiz() {
   box.className = 'quiz';
   if (grid.nopics) return box.replaceChildren(el('p', { className: 'empty' }, 'Most nem érkezett elég kép a TMDB-ről. Próbáld később, vagy válassz másik kört.'));
   if (!q) { box.replaceChildren(el('p', { className: 'empty', role: 'status' }, 'Képek betöltése…')); if (!grid.loading) { grid.loading = true; loadQuiz(grid); } return; }
-  const it = q.items[q.i], f = model.byId.get(it.id), done = it.pick !== null;
+  const it = q.items[q.i], f = model.byId.get(it.id), done = it.pick !== null, still = stills.get(it.id);
+  if (!still) { // a mentett körben nincs képútvonal, újra le kell kérni
+    box.replaceChildren(el('p', { className: 'empty', role: 'status' }, 'Képek betöltése…'));
+    if (!grid.loading) { grid.loading = true; reloadStills(grid); }
+    return;
+  }
   const answer = v => {
     marks[f.id] = { a: v, r: 0 };
     if (q.i + 1 < q.items.length) { q.i++; keepGrid(); explore(); scrollTo(0, 0); }
@@ -396,7 +396,7 @@ function quiz() {
   if (done && !texts.has(f.id)) wantPoster(f, 'w92', () => {}, () => { plot.textContent = sentence(texts.get(f.id) || ''); });
   box.replaceChildren(
     el('p', { className: 'hint' }, `${q.i + 1}. kép a ${q.items.length}-ból`.replace(/(4|5)-ból/, '$1-ből')),
-    el('img', { className: 'still', src: 'https://image.tmdb.org/t/p/w780' + it.still, alt: done ? title(f) : 'Képkocka egy filmből' }),
+    el('img', { className: 'still', src: 'https://image.tmdb.org/t/p/w780' + still, alt: done ? title(f) : 'Képkocka egy filmből' }),
     ...(done ? [
       el('div', { role: 'status' }, el('p', { className: 'verdict' }, it.pick === it.id ? 'Igen! ' : it.pick ? 'Nem ez volt az. ' : '', el('b', {}, title(f)), ` (${f.year})`),
         el('p', { className: 'hint' }, [f.dir.length ? 'R: ' + names[f.dir[0]] : '', f.cast.slice(0, 3).map(i => names[i]).join(', ')].filter(Boolean).join(' · '))),
@@ -638,7 +638,7 @@ try {
   const [rows, nm, g] = await Promise.all([load('films.json', n => { $('count').textContent = `Katalógus: ${(n / 1e6).toFixed(1).replace('.', ',')} MB`; }), load('names.json'), load('genres.json')]);
   films = parseFilms(rows); names = nm; genres = g;
   model = createModel(films, genres.length); model.setKids(['Animation', 'Family'].map(x => genres.indexOf(x)));
-  S = replay(events); last = Math.max(0, ...events.map(e => e.t)); tab = TABS.some(t => t[0] === store.get('tab')) ? store.get('tab') : 'explore';
+  S = replay(events); tab = TABS.some(t => t[0] === store.get('tab')) ? store.get('tab') : 'explore';
   restoreGrid(); render();
   pull();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
