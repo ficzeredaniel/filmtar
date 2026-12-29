@@ -3,7 +3,6 @@
 
 export const SEEN = 1, NOT = 0, DUNNO = 2;
 export const GRID = 12, CALIBRATION = 96;
-const AGAIN_AFTER = 5, AGAIN_CHANCE = 0.55, AGAIN_MAX = 2; // üresen hagyott film: ennyi kör után, ekkora esélynél, körönként legfeljebb ennyi
 const PICTURES = 14; // képes körhöz ennyi jelölt, mert nem mindegyikhez van kép
 
 const PERIODS = [1970, 1980, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2024];
@@ -169,7 +168,7 @@ export function createModel(films, genreCount, random = Math.random) {
    * A következő rács. Visszaad: {films, found, title, phase, why, p}. found: az eltett filmek közül kitaláltak;
    * kind: a kör fajtája, ez kerül a naplóba; why: filmenként a kiválasztás valódi oka; p: filmenként a becsült esély, hogy láttad.
    */
-  function next({ answers, held = new Set(), found = new Set(), asked = 0, mode = 'auto', year = 2005, blank = new Map(), hits = [] }) {
+  function next({ answers, held = new Set(), found = new Set(), asked = 0, mode = 'auto', year = 2005, hits = [] }) {
     const hit = [];
     const open = f => !answers.has(f.id);
     // Az eltett filmet nem kérdezzük meg újra, csak feljegyezzük, hogy a modell eljutott hozzá.
@@ -256,23 +255,12 @@ export function createModel(films, genreCount, random = Math.random) {
       return pick(f => f.year >= 1970 && f.year <= 2012 && f.genres.some(x => g.has(x)));
     }
 
-    // Amit régebben üresen hagytál, de a többi válaszod alapján mégis valószínű, egyszer visszajön.
-    const again = [...blank].filter(([id, b]) => b.n === 1 && hits.length - b.at >= AGAIN_AFTER && answers.get(id) === NOT && byId.has(id))
-      .map(([id]) => [chance(byId.get(id), NOT), byId.get(id)]).filter(c => c[0] >= AGAIN_CHANCE).sort((a, b) => b[0] - a[0]).slice(0, AGAIN_MAX).map(c => c[1]);
-    const ranked = candidates(() => true), list = varied(ranked, 8 - again.length);
+    // Vegyes: a legesélyesebbek (sorozatonként és rendezőnként legfeljebb kettő) és egy vaktában választott film.
+    const ranked = candidates(() => true), list = varied(ranked, GRID - 1);
     const likely = best(ranked, list), sure = list.length;
-    const chosen = new Set(list), free = ranked.filter(c => !held.has(c[1].id) && !chosen.has(c[1]));
-    const unsure = free.map(([p, f]) => [Math.abs(p - 0.5) + random() * 0.25, f]).sort((a, b) => a[0] - b[0]).slice(0, 200);
-    const genres = new Set();
-    for (const [, f] of unsure) {
-      if (list.length >= 11 - again.length) break;
-      if (f.genres.length && genres.has(f.genres[0])) continue;
-      genres.add(f.genres[0]); list.push(f); chosen.add(f);
-    }
-    const tail = free.filter(c => !chosen.has(c[1]));
-    const known = list.length;
-    while (list.length < GRID - again.length && tail.length) list.push(tail.splice(Math.floor(random() * tail.length), 1)[0][1]);
-    return result([...list, ...again], null, 'explore', (f, i) => (i < sure ? likely(f) : { k: i < known ? 'unsure' : i < list.length ? 'blind' : 'again' }));
+    const chosen = new Set(list), tail = ranked.filter(c => !held.has(c[1].id) && !chosen.has(c[1]));
+    while (list.length < GRID && tail.length) list.push(tail.splice(Math.floor(random() * tail.length), 1)[0][1]);
+    return result(list, null, 'explore', (f, i) => (i < sure ? likely(f) : { k: 'blind' }));
   }
 
   let kidsGenres = new Set();
@@ -301,14 +289,9 @@ export function record(hits) {
 /** Események visszajátszása: a sorrendet az időbélyeg adja, így bármelyik eszköz naplója összefésülhető. */
 export function replay(events) {
   const s = { answers: new Map(), ratings: new Map(), held: new Set(), found: new Set(), typed: new Set(), asked: 0, hits: [],
-    notes: new Map(), rewatch: new Set(), back: new Set(), blank: new Map() };
+    notes: new Map(), rewatch: new Set(), back: new Set() };
   for (const e of [...events].sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1))) {
     for (const [id, a] of e.a || []) {
-      // blank: rácsban üresen hagyott film: n: hányszor, at: hányadik körben utoljára. A kimondott „nem láttam” nem ilyen.
-      const b = s.blank.get(id);
-      if (e.k === 'grid' && a === NOT && e.m !== 'picture') s.blank.set(id, { n: (b?.n || 0) + 1, at: s.hits.length });
-      else if (e.k === 'undo' && b?.n > 1) s.blank.set(id, { ...b, n: b.n - 1 });
-      else s.blank.delete(id);
       if (a === -1) { s.answers.delete(id); s.ratings.delete(id); s.held.delete(id); s.typed.delete(id); s.found.delete(id); }
       else { s.answers.set(id, a); if (a !== SEEN) { s.ratings.delete(id); s.held.delete(id); s.typed.delete(id); } }
     }

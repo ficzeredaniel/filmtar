@@ -21,12 +21,12 @@ A dizájn csiszolása ezekkel párhuzamosan megy. Színvilág: egyelőre Esti mo
 
 - Az első 96 film rögzített ismerkedő sor: korszakonként elosztva, ismert filmek, műfajilag vegyítve, rácsonként egy magyar filmmel.
 - Utána a Vegyes mód hat kört váltogat: vegyes, téma, vegyes, folytatások, vegyes, képről.
-- A vegyes rács: 8 legesélyesebb (rendezőnként és sorozatonként legfeljebb 2), 3 bizonytalan, 1 véletlen. A 8-ból legfeljebb 2 korábban üresen hagyott film.
+- A vegyes rács: 11 legesélyesebb (rendezőnként és sorozatonként legfeljebb 2) és 1 véletlen. Üresen hagyott filmet nem kérdez vissza (a naplón 10-ből 0 bizonyult látottnak, a 3 „bizonytalan” helyen pedig 26% volt a találat).
 - Az esélyt logisztikus regresszió adja: ismertség, sorozat, rendező, szereplők, műfaj, korszak, magyar vagy idegen nyelvű. A kiinduló súlyok kézzel becsültek, a válaszok igazítják őket.
 
 **Mérés** a kezdő 9 rácson (103 válasz, 76% látott; minden rácsot csak az előzőkből becsülve): két film közül 78%-ban a látottat teszi előre, a puszta népszerűség 74%-ban. Kevés adat, és ismert filmekből áll, ezért csak jelzés.
 
-**Gyengéi:** nem tudja, mely filmeket szokták ugyanazok az emberek látni; a „bizonytalan” hely nem méri, mennyit tanulna a válaszból; a hátralévő filmek becslése ismert filmekből következtet az ismeretlenekre (a kezdő adatokon kb. 4400, valószínűleg jócskán túlbecsül).
+**Gyengéi:** nem tudja, mely filmeket szokták ugyanazok az emberek látni; a hátralévő filmek becslése ismert filmekből következtet az ismeretlenekre (a kezdő adatokon kb. 4400, valószínűleg jócskán túlbecsül).
 
 ### Javasolt módszertan: szálak (jóváhagyásra vár)
 

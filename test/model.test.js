@@ -47,7 +47,7 @@ test('minden film mellett valódi ok áll', () => {
   m.fit(S.answers);
   const isSeen = id => S.answers.get(id) === SEEN;
   for (const mode of ['auto', 'series', 'people', 'year', 'hun', 'kids']) {
-    const g = m.next({ ...S, blank: new Map(), mode, year: 2008 });
+    const g = m.next({ ...S, mode, year: 2008 });
     assert.equal(g.films.length, GRID, mode);
     for (const f of g.films) {
       const w = g.why[f.id];
@@ -56,7 +56,7 @@ test('minden film mellett valódi ok áll', () => {
       if (same) assert.ok(w.seen.every(id => same(m.byId.get(id))), `${mode} ${f.en}`);
       if (w.k === 'top') assert.ok(all.indexOf(f) < 500);
     }
-    if (mode === 'auto') assert.deepEqual(g.films.slice(8).map(f => g.why[f.id].k), ['unsure', 'unsure', 'unsure', 'blind']);
+    if (mode === 'auto') assert.equal(g.why[g.films[GRID - 1].id].k, 'blind');
   }
 });
 
@@ -94,16 +94,19 @@ test('téma: a megadott műfaj és évtized vagy ember, ismétlés nélkül', ()
   }
 });
 
-test('az üresen hagyott valószínű film öt kör után egyszer visszajön, a kimondott nem', () => {
+test('vegyes rács: tizenegy legesélyesebb és egy vakpróba, üresen hagyott film nem jön vissza', () => {
   const m = make(), S = seeded(), kill = 378194; // Kill Bill 2.: üres, az első részt láttad
   m.fit(S.answers);
-  const again = s => { const g = m.next({ ...s, mode: 'auto' }); assert.equal(new Set(g.films).size, GRID); return g.films.filter(f => g.why[f.id].k === 'again').map(f => f.id); };
-  assert.ok(!again(S).includes(kill), 'az utolsó körben volt, még korai');
   for (let i = 0; i < 5; i++) S.hits.push(['auto', 0, 12, null]);
-  assert.ok(again(S).includes(kill));
-  S.blank.get(kill).n = 2; assert.ok(!again(S).includes(kill));
-  const log = (m, k = 'grid') => replay([{ id: 'a', t: 1, k, m, a: [[kill, NOT]] }]).blank.size;
-  assert.deepEqual([log('auto'), log('picture'), log(undefined, 'set')], [1, 0, 0]);
+  const g = m.next({ ...S, mode: 'auto' }), sure = g.films.slice(0, GRID - 1);
+  assert.equal(new Set(g.films).size, GRID);
+  assert.ok(g.films.every(f => !S.answers.has(f.id)) && !g.films.some(f => f.id === kill));
+  assert.equal(g.why[g.films[GRID - 1].id].k, 'blind');
+  const worst = Math.min(...sure.map(f => g.p[f.id])), perDir = {};
+  sure.forEach(f => { perDir[f.dir[0]] = (perDir[f.dir[0]] || 0) + 1; });
+  assert.ok(Object.values(perDir).every(n => n <= 2));
+  const skipped = [...m.byId.values()].filter(f => !S.answers.has(f.id) && !g.films.includes(f) && m.chance(f) > worst);
+  assert.ok(skipped.every(f => perDir[f.dir[0]] === 2 || sure.filter(o => f.series && o.series === f.series).length === 2), 'csak a korlát miatt maradhat ki esélyesebb');
 });
 
 test('jegyzet és jelölések: az utolsó érték él, a visszavonás nem törli', () => {
